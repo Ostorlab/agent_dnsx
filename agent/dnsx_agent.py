@@ -6,6 +6,7 @@ import logging
 import re
 import subprocess
 import tempfile
+from collections.abc import Callable
 from typing import Any
 
 from ostorlab.agent import agent
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 OUTPUT_SUFFIX = ".json"
 IP_SELECTOR_PREFIX = "v3.asset.ip"
 PTR_RECORD = "ptr"
+NXDOMAIN_STATUS = "NXDOMAIN"
 TXT_RECORD = "txt"
 # TLS-RPT is published as a TXT record at this prefix, see RFC 8460.
 TLS_RPT_PREFIX = "_smtp._tls"
@@ -45,6 +47,14 @@ def _is_ip_address(name: str) -> bool:
     return True
 
 
+def _has_ptr_value(results: list[dict[str, Any]]) -> bool:
+    """Check if dnsx results hold at least one PTR hostname."""
+    for record in result_parser.parse_results(results):
+        if record.record == PTR_RECORD and len(record.value) > 0:
+            return True
+    return False
+
+
 class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
     """dnsx open source Agent implementation."""
 
@@ -56,6 +66,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         agent.Agent.__init__(self, agent_definition, agent_settings)
         persist_mixin.AgentPersistMixin.__init__(self, agent_settings)
         self._scope_domain_regex: str | None = self.args.get("scope_domain_regex")
+        self._report_missing_ptr: bool = self.args.get("report_missing_ptr") is True
 
     def process(self, message: m.Message) -> None:
         """Trigger dnsx scan and emits findings
@@ -102,8 +113,11 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             return
 
         results = self._run_dnsx_ptr(ip)
-        if results is not None:
-            self._emit_ptr_results(ip, results)
+        if results is None:
+            return
+        self._emit_ptr_results(ip, results)
+        if self._report_missing_ptr is True and _has_ptr_value(results) is False:
+            self._emit_missing_ptr(ip)
 
     def _is_domain_in_scope(self, domain: str) -> bool:
         """Check if a domain is in the scan scope with a regular expression."""
@@ -291,20 +305,50 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     continue
                 self.emit(selector="v3.asset.domain_name", data={"name": hostname})
 
-    def _run_dnsx_ptr(self, ip: str) -> list[dict[str, Any]] | None:
-        """Run dnsx reverse PTR lookup for an IP and returns the results."""
+    def _emit_missing_ptr(self, ip: str) -> None:
+        """Emit an empty PTR answer for an IP whose reverse lookup returns NXDOMAIN."""
+        if self._is_ptr_nxdomain(ip) is False:
+            logger.info("no NXDOMAIN answer for the PTR of IP %s, skipping", ip)
+            return
+        logger.info("emitting empty PTR answer for IP %s", ip)
+        self.emit(
+            selector="v3.asset.domain_name.dns_record",
+            data={"name": ip, "record": PTR_RECORD, "values": []},
+        )
+
+    def _run_dnsx_on_ip(
+        self, ip: str, prepare_command: Callable[[str], list[str]]
+    ) -> subprocess.CompletedProcess[bytes] | None:
+        """Run a dnsx command on an IP input file and return the result, None if dnsx fails."""
         with tempfile.NamedTemporaryFile() as input_ip:
             input_ip.write(ip.encode())
             input_ip.flush()
-            command = self._prepare_command_ptr(input_ip.name)
+            command = prepare_command(input_ip.name)
             logger.debug("running command %s", command)
             result = subprocess.run(command, capture_output=True, check=False)
-            if result.returncode == 0 and result.stdout != b"":
-                return [
-                    json.loads(l) for l in result.stdout.decode().split("\n") if l != ""
-                ]
-            else:
-                logger.warning("Empty result file for IP %s", ip)
+        if result.returncode != 0:
+            logger.warning("dnsx command %s failed for IP %s", command, ip)
+            return None
+        return result
+
+    def _run_dnsx_ptr(self, ip: str) -> list[dict[str, Any]] | None:
+        """Run dnsx reverse PTR lookup for an IP and returns the results, None if dnsx fails."""
+        result = self._run_dnsx_on_ip(ip, self._prepare_command_ptr)
+        if result is None:
+            return None
+        if result.stdout == b"":
+            logger.warning("Empty result file for IP %s", ip)
+        return [json.loads(l) for l in result.stdout.decode().split("\n") if l != ""]
+
+    def _is_ptr_nxdomain(self, ip: str) -> bool:
+        """Check if the resolvers answer NXDOMAIN to the PTR lookup of an IP.
+
+        dnsx JSON output omits hosts without a PTR record, the same as hosts it failed to resolve.
+        """
+        result = self._run_dnsx_on_ip(ip, self._prepare_command_ptr_nxdomain)
+        if result is None:
+            return False
+        return f"{ip} [{NXDOMAIN_STATUS}]" in result.stdout.decode().splitlines()
 
     def _prepare_command_ptr(self, ip_file: str) -> list[str]:
         """Prepare dnsx reverse PTR lookup command."""
@@ -314,6 +358,20 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             "-ptr",
             "-resp",
             "-json",
+            "-r",
+            _DNSX_RESOLVERS,
+            "-l",
+            ip_file,
+        ]
+
+    def _prepare_command_ptr_nxdomain(self, ip_file: str) -> list[str]:
+        """Prepare dnsx reverse PTR lookup command that prints the IP only on an NXDOMAIN answer."""
+        return [
+            "dnsx",
+            "-silent",
+            "-ptr",
+            "-rcode",
+            "nxdomain",
             "-r",
             _DNSX_RESOLVERS,
             "-l",

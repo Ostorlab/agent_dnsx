@@ -853,3 +853,136 @@ def testAgentDnsx_whenDnsRecordNameIsAnIP_skipsTheDomainScan(
 
     assert len(fp.calls) == 0
     assert len(agent_mock) == 0
+
+
+def testAgentDnsx_whenReportMissingPtrAndIPAnswersNxdomain_emitsEmptyPtrAnswer(
+    ip_v4_message: message.Message,
+    dnsx_ip_agent_reporting_missing_ptr: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_ptr_lookup,
+    register_ptr_nxdomain_lookup,
+) -> None:
+    """An IP without a PTR record is reported as a PTR answer with no hostname."""
+    register_ptr_lookup()
+    register_ptr_nxdomain_lookup("8.8.8.8 [NXDOMAIN]\n")
+
+    dnsx_ip_agent_reporting_missing_ptr.start()
+    dnsx_ip_agent_reporting_missing_ptr.process(ip_v4_message)
+
+    assert len(agent_mock) == 1
+    assert agent_mock[0].selector == "v3.asset.domain_name.dns_record"
+    assert agent_mock[0].data["name"] == "8.8.8.8"
+    assert agent_mock[0].data["record"] == "ptr"
+    assert agent_mock[0].data.get("values", []) == []
+
+
+def testAgentDnsx_whenReportMissingPtrIsOff_emitsNothingForIPWithoutPtrRecord(
+    ip_v4_message: message.Message,
+    dnsx_ip_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_ptr_lookup,
+    register_ptr_nxdomain_lookup,
+) -> None:
+    """Without the argument, an IP without a PTR record stays silent."""
+    register_ptr_lookup()
+    register_ptr_nxdomain_lookup("8.8.8.8 [NXDOMAIN]\n")
+
+    dnsx_ip_agent.start()
+    dnsx_ip_agent.process(ip_v4_message)
+
+    assert len(agent_mock) == 0
+    assert len(fp.calls) == 1
+
+
+def testAgentDnsx_whenReportMissingPtrAndPtrLookupFails_emitsNothing(
+    ip_v4_message: message.Message,
+    dnsx_ip_agent_reporting_missing_ptr: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_ptr_lookup,
+    register_ptr_nxdomain_lookup,
+) -> None:
+    """A failed dnsx run is not an answer, so nothing is reported for the IP."""
+    register_ptr_lookup(returncode=1)
+    register_ptr_nxdomain_lookup("8.8.8.8 [NXDOMAIN]\n")
+
+    dnsx_ip_agent_reporting_missing_ptr.start()
+    dnsx_ip_agent_reporting_missing_ptr.process(ip_v4_message)
+
+    assert len(agent_mock) == 0
+    assert len(fp.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("stdout", "returncode"),
+    [
+        ("", 0),
+        ("8.8.8.8 [NXDOMAIN]\n", 1),
+    ],
+)
+def testAgentDnsx_whenReportMissingPtrAndNoNxdomainAnswer_emitsNothing(
+    stdout: str,
+    returncode: int,
+    ip_v4_message: message.Message,
+    dnsx_ip_agent_reporting_missing_ptr: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_ptr_lookup,
+    register_ptr_nxdomain_lookup,
+) -> None:
+    """Timeouts and SERVFAIL leave dnsx output empty like a missing PTR, so only NXDOMAIN is reported."""
+    register_ptr_lookup()
+    register_ptr_nxdomain_lookup(stdout, returncode)
+
+    dnsx_ip_agent_reporting_missing_ptr.start()
+    dnsx_ip_agent_reporting_missing_ptr.process(ip_v4_message)
+
+    assert len(agent_mock) == 0
+
+
+def testAgentDnsx_whenReportMissingPtrAndIPHasPtrRecord_emitsDomainNameAndDnsRecord(
+    ip_v4_message: message.Message,
+    dnsx_ip_agent_reporting_missing_ptr: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_ptr_lookup,
+    register_ptr_nxdomain_lookup,
+) -> None:
+    """PTR hostnames are emitted as before and no status lookup runs."""
+    register_ptr_lookup(
+        '{"host":"8.8.8.8","resolver":["1.0.0.1:53","8.8.8.8:53"],'
+        '"ptr":["dns.google"],"status_code":"NOERROR",'
+        '"timestamp":"2022-04-05T17:25:59.876762366+02:00"}'
+    )
+    register_ptr_nxdomain_lookup("8.8.8.8 [NXDOMAIN]\n")
+
+    dnsx_ip_agent_reporting_missing_ptr.start()
+    dnsx_ip_agent_reporting_missing_ptr.process(ip_v4_message)
+
+    assert len(agent_mock) == 2
+    assert agent_mock[0].selector == "v3.asset.domain_name.dns_record"
+    assert agent_mock[0].data["name"] == "8.8.8.8"
+    assert agent_mock[0].data["record"] == "ptr"
+    assert agent_mock[0].data["values"] == ["dns.google"]
+    assert agent_mock[1].selector == "v3.asset.domain_name"
+    assert agent_mock[1].data["name"] == "dns.google"
+    assert len(fp.calls) == 1
+
+
+def testDnsRecordMessage_whenPtrValuesAreEmpty_reachesReceiversWithoutValues() -> None:
+    """An empty repeated field is not on the wire, so receivers read the empty PTR answer without values."""
+    selector = "v3.asset.domain_name.dns_record"
+    emitted = message.Message.from_data(
+        selector, data={"name": "8.8.8.8", "record": "ptr", "values": []}
+    )
+
+    received = message.Message.from_raw(selector, emitted.raw)
+
+    assert received.data["name"] == "8.8.8.8"
+    assert received.data["record"] == "ptr"
+    assert "values" not in received.data
