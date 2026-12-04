@@ -6,6 +6,7 @@ import logging
 import re
 import subprocess
 import tempfile
+from collections.abc import Callable
 from typing import Any
 
 from ostorlab.agent import agent
@@ -315,16 +316,25 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             data={"name": ip, "record": PTR_RECORD, "values": []},
         )
 
-    def _run_dnsx_ptr(self, ip: str) -> list[dict[str, Any]] | None:
-        """Run dnsx reverse PTR lookup for an IP and returns the results, None if dnsx fails."""
+    def _run_dnsx_on_ip(
+        self, ip: str, prepare_command: Callable[[str], list[str]]
+    ) -> subprocess.CompletedProcess[bytes] | None:
+        """Run a dnsx command on an IP input file and return the result, None if dnsx fails."""
         with tempfile.NamedTemporaryFile() as input_ip:
             input_ip.write(ip.encode())
             input_ip.flush()
-            command = self._prepare_command_ptr(input_ip.name)
+            command = prepare_command(input_ip.name)
             logger.debug("running command %s", command)
             result = subprocess.run(command, capture_output=True, check=False)
         if result.returncode != 0:
-            logger.warning("dnsx PTR lookup failed for IP %s", ip)
+            logger.warning("dnsx command %s failed for IP %s", command, ip)
+            return None
+        return result
+
+    def _run_dnsx_ptr(self, ip: str) -> list[dict[str, Any]] | None:
+        """Run dnsx reverse PTR lookup for an IP and returns the results, None if dnsx fails."""
+        result = self._run_dnsx_on_ip(ip, self._prepare_command_ptr)
+        if result is None:
             return None
         if result.stdout == b"":
             logger.warning("Empty result file for IP %s", ip)
@@ -335,14 +345,8 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         dnsx JSON output omits hosts without a PTR record, the same as hosts it failed to resolve.
         """
-        with tempfile.NamedTemporaryFile() as input_ip:
-            input_ip.write(ip.encode())
-            input_ip.flush()
-            command = self._prepare_command_ptr_nxdomain(input_ip.name)
-            logger.debug("running command %s", command)
-            result = subprocess.run(command, capture_output=True, check=False)
-        if result.returncode != 0:
-            logger.warning("dnsx PTR status lookup failed for IP %s", ip)
+        result = self._run_dnsx_on_ip(ip, self._prepare_command_ptr_nxdomain)
+        if result is None:
             return False
         return f"{ip} [{NXDOMAIN_STATUS}]" in result.stdout.decode().splitlines()
 
