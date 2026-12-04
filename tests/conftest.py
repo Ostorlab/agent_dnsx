@@ -126,6 +126,79 @@ def dnsx_ip_agent(agent_mock: list[message.Message]):
 
 
 @pytest.fixture
+def dnsx_ip_agent_reporting_missing_ptr(
+    agent_mock: list[message.Message],
+) -> dnsx_agent.DnsxAgent:
+    """DNSX Agent fixture reporting IPs without a PTR record as an empty PTR answer."""
+    del agent_mock
+    with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
+        definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
+        settings = runtime_definitions.AgentSettings(
+            key="agent/ostorlab/dnsx",
+            bus_url="NA",
+            bus_exchange_topic="NA",
+            redis_url="redis://redis",
+            args=[
+                utils_definitions.Arg(
+                    name="report_missing_ptr",
+                    type="boolean",
+                    value=json.dumps(True).encode(),
+                ),
+            ],
+            healthcheck_port=next(_RECORD_AGENT_PORTS),
+        )
+        return dnsx_agent.DnsxAgent(definition, settings)
+
+
+@pytest.fixture
+def register_ptr_lookup(fp: pytest_subprocess.FakeProcess):
+    """Register the reverse PTR lookup the agent runs for an IP asset."""
+
+    def _register(stdout: str = "", returncode: int = 0) -> None:
+        fp.register(
+            [
+                "dnsx",
+                "-silent",
+                "-ptr",
+                "-resp",
+                "-json",
+                "-r",
+                dnsx_agent._DNSX_RESOLVERS,
+                "-l",
+                fp.any(max=1),
+            ],
+            stdout=stdout,
+            returncode=returncode,
+        )
+
+    return _register
+
+
+@pytest.fixture
+def register_ptr_nxdomain_lookup(fp: pytest_subprocess.FakeProcess):
+    """Register the PTR status lookup the agent runs for an IP without a PTR value."""
+
+    def _register(stdout: str = "", returncode: int = 0) -> None:
+        fp.register(
+            [
+                "dnsx",
+                "-silent",
+                "-ptr",
+                "-rcode",
+                "nxdomain",
+                "-r",
+                dnsx_agent._DNSX_RESOLVERS,
+                "-l",
+                fp.any(max=1),
+            ],
+            stdout=stdout,
+            returncode=returncode,
+        )
+
+    return _register
+
+
+@pytest.fixture
 def dnsx_agent_with_domain_scope_arg(agent_mock: list[message.Message]):
     """DNSX Agent fixture with domain scope argument for testing purposes."""
     del agent_mock
