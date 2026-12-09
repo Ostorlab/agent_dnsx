@@ -108,16 +108,18 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         if self._is_domain_in_scope(domain) is False:
             return
 
-        results = self._run_dnsx_resolve(domain)
+        results = self._run_dnsx_resolve([domain])
         if results is not None:
             self._emit_results(domain, results)
 
         self._emit_tls_rpt(domain)
 
         if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
-            results = self._run_dnsx(domain, wordlist)
-            if results is not None:
-                self._emit_brute_force_results(domain, results)
+            hosts = self._run_dnsx_discover(domain, wordlist)
+            if len(hosts) > 0:
+                results = self._run_dnsx_resolve(hosts)
+                if results is not None:
+                    self._emit_brute_force_results(domain, results)
 
     def _wordlist_is_usable(self, wordlist: str) -> bool:
         """Check the wordlist once per agent: it does not change while the agent runs, so it is logged once."""
@@ -221,48 +223,44 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self.set_add(b"agent_dnsx_asset", host)
         self.emit(selector="v3.asset.domain_name", data={"name": host})
 
-    def _run_dnsx(self, domain: str, wordlist: str | None = None):
-        """Run dnsx and returns the results."""
-        command = self._prepare_command(domain, wordlist)
+    def _run_dnsx_discover(self, domain: str, wordlist: str) -> list[str]:
+        """Run the dnsx brute force and returns the discovered hostnames.
+
+        dnsx prints nothing when `-wd` and `-json` are combined, so the discovery prints plain hostnames
+        and the hosts are resolved in a second run.
+        """
+        command = self._prepare_command_discover(domain, wordlist)
         logger.debug("running command %s", command)
         result = subprocess.run(command, capture_output=True, check=False)
-        if result.returncode == 0 and result.stdout != b"":
-            return [
-                json.loads(l) for l in result.stdout.decode().split("\n") if l != ""
-            ]
-        else:
+        if result.returncode != 0 or result.stdout == b"":
             logger.warning("Empty result file for domain %s", domain)
+            return []
+        return [
+            line.strip()
+            for line in result.stdout.decode().splitlines()
+            if line.strip() != ""
+        ]
 
-    def _prepare_command(self, domain: str, wordlist: str | None) -> list[str]:
-        """Prepare dnsx command."""
-        command: list[str] = [
+    def _prepare_command_discover(self, domain: str, wordlist: str) -> list[str]:
+        """Prepare the dnsx brute force command that prints the hosts of the wordlist that resolve."""
+        return [
             "dnsx",
             "-silent",
             "-a",
-            "-aaaa",
-            "-cname",
-            "-ns",
-            "-txt",
-            "-ptr",
-            "-mx",
-            "-soa",
-            "-caa",
-            "-resp",
-            "-json",
             "-r",
             _DNSX_RESOLVERS,
             "-d",
             domain,
+            "-w",
+            wordlist,
+            "-wd",
+            domain,
         ]
 
-        if wordlist is not None:
-            command.extend(["-w", wordlist, "-wd", domain])
-        return command
-
-    def _run_dnsx_resolve(self, domain: str):
-        """Run dnsx and returns the results."""
+    def _run_dnsx_resolve(self, hosts: list[str]):
+        """Run dnsx on a file of hosts, one per line, and returns the results."""
         with tempfile.NamedTemporaryFile() as input_domain:
-            input_domain.write(domain.encode())
+            input_domain.write("\n".join(hosts).encode())
             input_domain.flush()
             command = self._prepare_command_resolve(input_domain.name)
             logger.debug("running command %s", command)
@@ -272,7 +270,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     json.loads(l) for l in result.stdout.decode().split("\n") if l != ""
                 ]
             else:
-                logger.warning("Empty result file for domain %s", domain)
+                logger.warning("Empty result file for hosts %s", hosts)
 
     def _prepare_command_resolve(self, domain_file: str) -> list[str]:
         """Prepare dnsx command."""
