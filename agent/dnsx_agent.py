@@ -3,6 +3,7 @@
 import ipaddress
 import json
 import logging
+import pathlib
 import re
 import subprocess
 import tempfile
@@ -55,6 +56,12 @@ def _has_ptr_value(results: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _is_usable_wordlist(wordlist: str) -> bool:
+    """Check if a wordlist path is an existing, non-empty file."""
+    path = pathlib.Path(wordlist)
+    return path.is_file() is True and path.stat().st_size > 0
+
+
 class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
     """dnsx open source Agent implementation."""
 
@@ -99,7 +106,11 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         self._emit_tls_rpt(domain)
 
-        if wordlist is not None:
+        if wordlist is not None and _is_usable_wordlist(wordlist) is False:
+            logger.error(
+                "skipping brute force, wordlist %s is missing or empty", wordlist
+            )
+        elif wordlist is not None:
             results = self._run_dnsx(domain, wordlist)
             if results is not None:
                 self._emit_results(domain, results)
