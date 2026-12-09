@@ -1943,3 +1943,83 @@ def testAgentDnsx_whenBruteForcedHostsResolveToNothing_logsTheirCountNotTheirNam
     messages = [r.getMessage() for r in caplog.records]
     assert any("50" in text and "ostorlab.co" in text for text in messages)
     assert all("h49.ostorlab.co" not in text for text in messages)
+
+
+def _host_resolve_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
+    """The dnsx command resolving a file of hosts."""
+    return [
+        "dnsx",
+        "-silent",
+        "-a",
+        "-aaaa",
+        "-cname",
+        "-ns",
+        "-txt",
+        "-ptr",
+        "-mx",
+        "-soa",
+        "-caa",
+        "-resp",
+        "-json",
+        "-r",
+        dnsx_agent._DNSX_RESOLVERS,
+        "-l",
+        fp.any(max=1),
+    ]
+
+
+def testAgentDnsx_whenHostResolveFails_logsExitCodeAndStderr(
+    scan_message: message.Message,
+    dnsx_record_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed resolve run logs dnsx's exit code and error, not an empty result."""
+    fp.register(
+        _host_resolve_command(fp), returncode=2, stderr="could not read resolvers"
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_agent.start()
+
+    with caplog.at_level(logging.WARNING):
+        dnsx_record_agent.process(scan_message)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        "exit 2" in text and "could not read resolvers" in text for text in messages
+    )
+    assert all("no result" not in text for text in messages)
+
+
+def testAgentDnsx_whenMaxSubdomainsIsSet_resolvesOnlyTheCappedDiscoveredHosts(
+    scan_message: message.Message,
+    build_max_subdomains_agent: Callable[[int], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+) -> None:
+    """Hosts past the cap are never emitted, so they are not resolved either."""
+    resolved_files: list[list[str]] = []
+
+    def _record_hosts(process: pytest_subprocess.fake_popen.FakePopen) -> None:
+        hosts_file = pathlib.Path(str(process.args[-1]))
+        resolved_files.append(hosts_file.read_text().splitlines())
+
+    fp.register(_host_resolve_command(fp), stdout="")
+    fp.register(
+        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        stdout="a.ostorlab.co\nb.ostorlab.co\na.ostorlab.co\nc.ostorlab.co\nd.ostorlab.co",
+    )
+    fp.register(_host_resolve_command(fp), stdout="", callback=_record_hosts)
+    register_tls_rpt_lookup()
+    agent = build_max_subdomains_agent(2)
+    agent.start()
+
+    agent.process(scan_message)
+
+    assert resolved_files == [["a.ostorlab.co", "b.ostorlab.co"]]

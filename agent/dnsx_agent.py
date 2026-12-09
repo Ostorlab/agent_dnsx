@@ -115,11 +115,32 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self._emit_tls_rpt(domain)
 
         if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
-            hosts = self._run_dnsx_discover(domain, wordlist)
+            hosts = self._cap_discovered_hosts(
+                domain, self._run_dnsx_discover(domain, wordlist)
+            )
             if len(hosts) > 0:
                 results = self._run_dnsx_resolve(hosts)
                 if results is not None:
                     self._emit_brute_force_results(domain, results)
+
+    def _cap_discovered_hosts(self, domain: str, hosts: list[str]) -> list[str]:
+        """Dedupe the discovered hosts and keep the first `max_subdomains` subdomains.
+
+        Records of hosts past the cap are never emitted, so resolving them would only waste DNS lookups.
+        The queried domain does not count toward the cap, as in `_emit_brute_force_results`.
+        """
+        domain = domain.rstrip(".").lower()
+        max_subdomains = self.args.get("max_subdomains")
+        kept: list[str] = []
+        subdomains: set[str] = set()
+        for host in dict.fromkeys(hosts):
+            normalized = host.rstrip(".").lower()
+            if normalized != domain and normalized not in subdomains:
+                if max_subdomains is not None and len(subdomains) >= max_subdomains:
+                    continue
+                subdomains.add(normalized)
+            kept.append(host)
+        return kept
 
     def _wordlist_is_usable(self, wordlist: str) -> bool:
         """Check the wordlist once per agent: it does not change while the agent runs, so it is logged once."""
@@ -273,17 +294,25 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             command = self._prepare_command_resolve(input_domain.name)
             logger.debug("running command %s", command)
             result = subprocess.run(command, capture_output=True, check=False)
-            if result.returncode == 0 and result.stdout != b"":
-                return [
-                    json.loads(l) for l in result.stdout.decode().split("\n") if l != ""
-                ]
-            else:
+            if result.returncode != 0:
+                logger.warning(
+                    "dnsx resolve failed for %d hosts (exit %s): %s",
+                    len(hosts),
+                    result.returncode,
+                    result.stderr.decode(errors="replace").strip(),
+                )
+                return None
+            if result.stdout == b"":
                 # The discovered hosts can be many, so only their count and the first one are logged.
                 logger.warning(
                     "dnsx returned no result for %d hosts, first %s",
                     len(hosts),
                     hosts[0] if len(hosts) > 0 else None,
                 )
+                return None
+            return [
+                json.loads(l) for l in result.stdout.decode().split("\n") if l != ""
+            ]
 
     def _prepare_command_resolve(self, domain_file: str) -> list[str]:
         """Prepare dnsx command."""
