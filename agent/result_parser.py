@@ -25,6 +25,7 @@ class Record:
 
     record: str
     value: list[str]
+    host: str | None = None
 
 
 def _format_soa(entries: collections.abc.Sequence[typing.Any]) -> list[str]:
@@ -63,7 +64,11 @@ def parse_results(
         for key in RECORDS:
             value = result.get(key)
             if value is not None:
-                yield Record(record=key, value=value)
+                yield Record(record=key, value=value, host=result.get("host"))
         soa_entries = result.get(SOA_RECORD)
         if soa_entries is not None:
-            yield Record(record=SOA_RECORD, value=_format_soa(soa_entries))
+            yield Record(
+                record=SOA_RECORD,
+                value=_format_soa(soa_entries),
+                host=result.get("host"),
+            )

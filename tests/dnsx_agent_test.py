@@ -50,7 +50,7 @@ def testAgentDnsx_whenDomainNameAssetWithWordlist_runScan(
     fp.register(
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
         f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt",
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout='{"host":"www.ostorlab.co","resolver":["1.0.0.1:53","8.8.8.8:53","8.8.4.4:53","1.1.1.1:53"],'
         '"a":["164.90.232.184","3.67.255.218"],'
         '"aaaa":["2a05:d014:275:cb00:ec0d:12e2:df27:aa60","2a03:b0c0:3:d0::d23:4001"],'
@@ -105,7 +105,7 @@ def testAgentDnsx_whenDomainNameAsset_runScan(
     fp.register(
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
         f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt",
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout='{"host":"www.ostorlab.co","resolver":["1.0.0.1:53","8.8.8.8:53","8.8.4.4:53","1.1.1.1:53"],'
         '"a":["164.90.232.184","3.67.255.218"],'
         '"aaaa":["2a05:d014:275:cb00:ec0d:12e2:df27:aa60","2a03:b0c0:3:d0::d23:4001"],'
@@ -160,7 +160,7 @@ def testAgentDnsx_whenMaxSubDomainsSet_runScan(
     fp.register(
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
         f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt",
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout='{"host":"www.ostorlab.co","resolver":["1.0.0.1:53","8.8.8.8:53","8.8.4.4:53","1.1.1.1:53"],'
         '"a":["164.90.232.184","3.67.255.218"],'
         '"aaaa":["2a05:d014:275:cb00:ec0d:12e2:df27:aa60","2a03:b0c0:3:d0::d23:4001"],'
@@ -173,8 +173,12 @@ def testAgentDnsx_whenMaxSubDomainsSet_runScan(
     test_agent3.start()
     test_agent3.process(scan_message)
 
-    assert len(agent_mock) == 4
+    # 2 capped resolve records, then the 4 records of the brute-forced host www.ostorlab.co and its domain name.
+    assert len(agent_mock) == 7
     assert agent_mock[0].selector == "v3.asset.domain_name.dns_record"
+    assert [m.data["name"] for m in agent_mock[:2]] == ["ostorlab.co", "ostorlab.co"]
+    assert [m.data["name"] for m in agent_mock[2:]] == ["www.ostorlab.co"] * 5
+    assert [m.selector for m in agent_mock].count("v3.asset.domain_name") == 1
 
 
 def testAgentDnsx_withDomainScopeArgAndDomainMessageInScope_runScan(
@@ -215,7 +219,7 @@ def testAgentDnsx_withDomainScopeArgAndDomainMessageInScope_runScan(
     fp.register(
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
         f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt",
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout='{"host":"www.ostorlab.co","resolver":["1.0.0.1:53","8.8.8.8:53","8.8.4.4:53","1.1.1.1:53"],'
         '"a":["164.90.232.184","3.67.255.218"],'
         '"aaaa":["2a05:d014:275:cb00:ec0d:12e2:df27:aa60","2a03:b0c0:3:d0::d23:4001"],'
@@ -273,7 +277,7 @@ def testAgentDnsx_withDomainScopeArgAndDomainMessageNotInScope_targetShouldNotBe
     fp.register(
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
         f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt",
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout='{"host":"www.ostorlab.co","resolver":["1.0.0.1:53","8.8.8.8:53","8.8.4.4:53","1.1.1.1:53"],'
         '"a":["164.90.232.184","3.67.255.218"],'
         '"aaaa":["2a05:d014:275:cb00:ec0d:12e2:df27:aa60","2a03:b0c0:3:d0::d23:4001"],'
@@ -729,7 +733,7 @@ def testAgentDnsx_whenDomainNameAsset_doesNotLogCommandsAtInfoLevel(
     fp.register(
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
         f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt",
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout='{"host":"www.ostorlab.co","resolver":["1.0.0.1:53"],'
         '"a":["164.90.232.184"],"status_code":"NOERROR",'
         '"timestamp":"2022-04-05T17:25:59.876762366+02:00"}',
@@ -816,7 +820,7 @@ def testAgentDnsx_whenWordlistConfigured_doesNotLogBruteForceCommandAtInfoLevel(
     fp.register(
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
         f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt",
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout='{"host":"www.ostorlab.co","resolver":["1.0.0.1:53"],'
         '"a":["164.90.232.184"],"status_code":"NOERROR",'
         '"timestamp":"2022-04-05T17:25:59.876762366+02:00"}',
@@ -991,6 +995,509 @@ def testDnsRecordMessage_whenPtrValuesAreEmpty_reachesReceiversWithoutValues() -
     assert "values" not in received.data
 
 
+def testAgentDnsx_whenWordlistConfigured_onlyBruteForceCommandCarriesWildcardOption(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+) -> None:
+    """Only the wordlist brute force asks dnsx to filter wildcard answers."""
+    brute_force_command = (
+        "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co"
+    )
+    fp.register(brute_force_command)
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-ns",
+            "-txt",
+            "-ptr",
+            "-mx",
+            "-soa",
+            "-caa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    wildcard_calls = [call for call in fp.calls if "-wd" in call]
+    assert fp.call_count(brute_force_command) == 1
+    assert len(wildcard_calls) == 1
+    assert "-w" in wildcard_calls[0]
+    assert len(fp.calls) == 3
+
+
+def testAgentDnsx_whenNoWordlist_runsNoCommandWithWildcardOption(
+    scan_message: message.Message,
+    dnsx_record_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    """Without a wordlist there is no brute force, so no command carries -wd."""
+    fp.register([fp.any()], occurrences=3)
+    dnsx_record_agent.start()
+
+    dnsx_record_agent.process(scan_message)
+
+    assert len(fp.calls) > 0
+    assert all("-wd" not in call for call in fp.calls)
+
+
+def testAgentDnsx_whenIPAsset_ptrLookupCarriesNoWildcardOption(
+    ip_v4_message: message.Message,
+    dnsx_ip_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_ptr_lookup: Callable[..., None],
+) -> None:
+    """The PTR lookup of an IP asset never filters wildcard answers."""
+    register_ptr_lookup()
+    dnsx_ip_agent.start()
+
+    dnsx_ip_agent.process(ip_v4_message)
+
+    assert len(fp.calls) > 0
+    assert all("-wd" not in call for call in fp.calls)
+
+
+def testAgentDnsx_whenWildcardFilteredBruteForceOutputIsEmpty_emitsNoBruteForceRecord(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+) -> None:
+    """A wildcard domain whose every brute-forced host is filtered out yields no record."""
+    fp.register(
+        "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        stdout="",
+    )
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-ns",
+            "-txt",
+            "-ptr",
+            "-mx",
+            "-soa",
+            "-caa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        stdout="",
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert len(agent_mock) == 0
+
+
+def testAgentDnsx_whenWildcardFilteredBruteForceKeepsOneHost_emitsOnlyThatHostRecords(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+) -> None:
+    """The one host that survives the wildcard filter is the only one reported."""
+    fp.register(
+        "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        stdout='{"host":"admin.ostorlab.co","resolver":["1.0.0.1:53"],'
+        '"a":["164.90.232.184"],"cname":["admin.netlify.com"],'
+        '"status_code":"NOERROR","timestamp":"2022-04-05T17:25:59.876762366+02:00"}',
+    )
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-ns",
+            "-txt",
+            "-ptr",
+            "-mx",
+            "-soa",
+            "-caa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        stdout="",
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    records = {
+        (m.data["record"], tuple(m.data["values"]))
+        for m in agent_mock
+        if m.selector == "v3.asset.domain_name.dns_record"
+    }
+    assert records == {
+        ("a", ("164.90.232.184",)),
+        ("cname", ("admin.netlify.com",)),
+    }
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "admin.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "admin.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "admin.ostorlab.co"),
+    ]
+
+
+def testAgentDnsx_whenBruteForceResolvesSubdomain_emitsRecordsAndDomainNameUnderIt(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """A brute-forced host is the name of its records and is emitted as a domain name."""
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "m31.ostorlab.co.", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "m31.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "m31.ostorlab.co"),
+    ]
+    assert agent_mock[1].data["record"] == "a"
+    assert agent_mock[1].data["values"] == ["1.1.1.1"]
+
+
+def testAgentDnsx_whenBruteForcedHostComesBackAsDomainName_doesNotScanItAgain(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """The agent receives the domain names it emits, so a brute-forced host is not resolved or brute-forced again."""
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "m31.ostorlab.co.", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+    dnsx_record_wordlist_agent.process(scan_message)
+    emitted = len(agent_mock)
+
+    dnsx_record_wordlist_agent.process(
+        message.Message.from_data(
+            "v3.asset.domain_name", data={"name": "m31.ostorlab.co"}
+        )
+    )
+
+    assert len(agent_mock) == emitted
+
+
+def testAgentDnsx_whenBruteForceHostHasCapitals_emitsLowercasedName(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """DNS names are case insensitive, so the host is lowercased."""
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "WWW.Ostorlab.co", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "www.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "www.ostorlab.co"),
+    ]
+
+
+def testAgentDnsx_whenQueriedDomainHasCapitalsAndTrailingDot_keepsItsSubdomains(
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+) -> None:
+    """The queried domain is normalized like the host, so its subdomains are not dropped."""
+    dnsx_record_wordlist_agent._emit_brute_force_results(
+        "Ostorlab.co.",
+        [
+            {"host": "WWW.Ostorlab.co.", "a": ["1.1.1.1"]},
+            {"host": "ostorlab.co", "a": ["2.2.2.2"]},
+        ],
+    )
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "www.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "www.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "ostorlab.co"),
+    ]
+
+
+def testAgentDnsx_whenBruteForceHostFoundTwiceInARun_emitsOneDomainName(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """A host repeated in the dnsx output is emitted as a domain name once."""
+    register_brute_force_lookup(
+        "ostorlab.co",
+        [
+            {"host": "m31.ostorlab.co", "a": ["1.1.1.1"]},
+            {"host": "m31.ostorlab.co", "aaaa": ["2606:4700:4700::1111"]},
+        ],
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    selectors = [m.selector for m in agent_mock]
+    assert selectors.count("v3.asset.domain_name.dns_record") == 2
+    assert selectors.count("v3.asset.domain_name") == 1
+
+
+def testAgentDnsx_whenBruteForceHostFoundFromTwoMessages_emitsOneDomainName(
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """A host found by the brute force of two messages is emitted as a domain name once per scan."""
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "m31.ostorlab.co", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+    domain_message = message.Message.from_data(
+        "v3.asset.domain_name", data={"name": "ostorlab.co"}
+    )
+
+    dnsx_record_wordlist_agent.process(domain_message)
+    agent_persist_mock.pop(b"agent_dnsx_asset")
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "m31.ostorlab.co", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.process(domain_message)
+
+    selectors = [m.selector for m in agent_mock]
+    assert selectors.count("v3.asset.domain_name.dns_record") == 2
+    assert selectors.count("v3.asset.domain_name") == 1
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"host": "ostorlab.co", "a": ["1.1.1.1"]},
+        {"host": "Ostorlab.co.", "a": ["1.1.1.1"]},
+        {"a": ["1.1.1.1"]},
+    ],
+)
+def testAgentDnsx_whenBruteForceResultIsQueriedDomain_emitsNoDomainName(
+    result: dict[str, object],
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """Records of the queried domain keep its name and are not a discovered domain."""
+    register_brute_force_lookup("ostorlab.co", [result])
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name.dns_record", "ostorlab.co")
+    ]
+
+
+@pytest.mark.parametrize(
+    "host", ["evil.test", "notostorlab.co", "ostorlab.co.evil.test"]
+)
+def testAgentDnsx_whenBruteForceHostIsOutsideQueriedDomain_emitsNothing(
+    host: str,
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """A host that is not the queried domain or one of its subdomains is untrusted and dropped."""
+    register_brute_force_lookup("ostorlab.co", [{"host": host, "a": ["1.1.1.1"]}])
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert len(agent_mock) == 0
+
+
+def testAgentDnsx_whenMaxSubdomainsIsOne_emitsOnlyOneBruteForcedHost(
+    scan_message: message.Message,
+    build_max_subdomains_agent: Callable[[int], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """The cap counts distinct hosts, the first one keeps all its records and later hosts are dropped."""
+    register_brute_force_lookup(
+        "ostorlab.co",
+        [
+            {
+                "host": "a.ostorlab.co",
+                "a": ["1.1.1.1"],
+                "aaaa": ["2606:4700:4700::1111"],
+            },
+            {"host": "b.ostorlab.co", "a": ["1.1.1.2"]},
+        ],
+    )
+    register_tls_rpt_lookup()
+    agent = build_max_subdomains_agent(1)
+    agent.start()
+
+    agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "a.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "a.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "a.ostorlab.co"),
+    ]
+
+
+def testAgentDnsx_whenMaxSubdomainsIsTwo_queriedDomainDoesNotCountTowardTheCap(
+    scan_message: message.Message,
+    build_max_subdomains_agent: Callable[[int], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """Three subdomain hosts and the queried domain yield exactly two announced hosts."""
+    register_brute_force_lookup(
+        "ostorlab.co",
+        [
+            {"host": "ostorlab.co", "a": ["1.1.1.1"]},
+            {"host": "a.ostorlab.co", "a": ["1.1.1.2"]},
+            {"host": "b.ostorlab.co", "a": ["1.1.1.3"]},
+            {"host": "c.ostorlab.co", "a": ["1.1.1.4"]},
+            {"host": "a.ostorlab.co", "aaaa": ["2606:4700:4700::1111"]},
+        ],
+    )
+    register_tls_rpt_lookup()
+    agent = build_max_subdomains_agent(2)
+    agent.start()
+
+    agent.process(scan_message)
+
+    announced = [
+        m.data["name"] for m in agent_mock if m.selector == "v3.asset.domain_name"
+    ]
+    assert announced == ["a.ostorlab.co", "b.ostorlab.co"]
+    assert [
+        m.data["name"] for m in agent_mock if m.selector.endswith("dns_record")
+    ] == [
+        "ostorlab.co",
+        "a.ostorlab.co",
+        "b.ostorlab.co",
+        "a.ostorlab.co",
+    ]
+
+
+def testAgentDnsx_whenResolveAnswersForOtherHost_keepsQueriedDomainName(
+    scan_message: message.Message,
+    dnsx_record_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+) -> None:
+    """The resolve path is unchanged: records stay under the queried domain."""
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-ns",
+            "-txt",
+            "-ptr",
+            "-mx",
+            "-soa",
+            "-caa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        stdout='{"host":"www.ostorlab.co","a":["1.1.1.1"]}',
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_agent.start()
+
+    dnsx_record_agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name.dns_record", "ostorlab.co")
+    ]
+
+
 _RESOLVE_COMMAND_STDOUT = (
     '{"host":"ostorlab.co","resolver":["1.0.0.1:53"],"a":["164.90.232.184"],'
     '"status_code":"NOERROR","timestamp":"2022-04-05T17:25:59.876762366+02:00"}'
@@ -1038,7 +1545,7 @@ def _register_wordlist_commands(
     register_tls_rpt_lookup(_TLS_RPT_STDOUT)
     fp.register(
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist}",
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co",
         stdout=_BRUTE_FORCE_COMMAND_STDOUT,
     )
 
@@ -1067,7 +1574,7 @@ def testAgentDnsx_whenWordlistFileIsEmpty_skipsBruteForceAndLogsError(
 
     brute_force_command = (
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist}"
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
     )
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert fp.call_count(brute_force_command) == 0
@@ -1099,7 +1606,7 @@ def testAgentDnsx_whenWordlistFileIsMissing_skipsBruteForceAndLogsError(
 
     brute_force_command = (
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist}"
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
     )
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert fp.call_count(brute_force_command) == 0
@@ -1139,7 +1646,7 @@ def testAgentDnsx_whenWordlistFileCannotBeRead_skipsBruteForceAndLogsError(
 
     brute_force_command = (
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist}"
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
     )
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert fp.call_count(brute_force_command) == 0
@@ -1199,7 +1706,7 @@ def testAgentDnsx_whenWordlistFileHasEntries_runsBruteForce(
 
     brute_force_command = (
         "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist}"
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
     )
     assert fp.call_count(brute_force_command) == 1
     assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 0

@@ -319,3 +319,74 @@ def register_tls_rpt_lookup(fp: pytest_subprocess.FakeProcess):
         )
 
     return _register
+
+
+@pytest.fixture
+def build_max_subdomains_agent(
+    agent_mock: list[message.Message],
+) -> Callable[[int], dnsx_agent.DnsxAgent]:
+    """Builder of DNSX Agents with a wordlist and a cap on subdomains, each on its own healthcheck port."""
+    del agent_mock
+
+    def _build(max_subdomains: int) -> dnsx_agent.DnsxAgent:
+        with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
+            definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
+            settings = runtime_definitions.AgentSettings(
+                key="agent/ostorlab/dnsx",
+                bus_url="NA",
+                bus_exchange_topic="NA",
+                redis_url="redis://redis",
+                args=[
+                    utils_definitions.Arg(
+                        name="wordlist",
+                        type="string",
+                        value=json.dumps("agent/wordlists/100_list.txt").encode(),
+                    ),
+                    utils_definitions.Arg(
+                        name="max_subdomains",
+                        type="int",
+                        value=json.dumps(max_subdomains).encode(),
+                    ),
+                ],
+                healthcheck_port=next(_RECORD_AGENT_PORTS),
+            )
+            return dnsx_agent.DnsxAgent(definition, settings)
+
+    return _build
+
+
+@pytest.fixture
+def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
+    """Register the resolve and brute force runs of a domain, the resolve run returning nothing."""
+
+    def _register(domain: str, results: list[dict[str, object]]) -> None:
+        fp.register(
+            [
+                "dnsx",
+                "-silent",
+                "-a",
+                "-aaaa",
+                "-cname",
+                "-ns",
+                "-txt",
+                "-ptr",
+                "-mx",
+                "-soa",
+                "-caa",
+                "-resp",
+                "-json",
+                "-r",
+                dnsx_agent._DNSX_RESOLVERS,
+                "-l",
+                fp.any(max=1),
+            ],
+            stdout="",
+        )
+        fp.register(
+            "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+            f"-r {dnsx_agent._DNSX_RESOLVERS} -d {domain} "
+            f"-w agent/wordlists/100_list.txt -wd {domain}",
+            stdout="\n".join(json.dumps(result) for result in results),
+        )
+
+    return _register
