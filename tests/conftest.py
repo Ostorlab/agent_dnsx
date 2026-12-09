@@ -49,7 +49,8 @@ def ip_v6_message():
 
 
 @pytest.fixture
-def test_agent1():
+def test_agent1(agent_mock: list[message.Message]):
+    del agent_mock
     with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
         definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
         settings = runtime_definitions.AgentSettings(
@@ -70,7 +71,8 @@ def test_agent1():
 
 
 @pytest.fixture
-def test_agent2():
+def test_agent2(agent_mock: list[message.Message]):
+    del agent_mock
     with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
         definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
         settings = runtime_definitions.AgentSettings(
@@ -85,7 +87,8 @@ def test_agent2():
 
 
 @pytest.fixture
-def test_agent3():
+def test_agent3(agent_mock: list[message.Message]):
+    del agent_mock
     with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
         definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
         settings = runtime_definitions.AgentSettings(
@@ -222,8 +225,11 @@ def dnsx_agent_with_domain_scope_arg(agent_mock: list[message.Message]):
 
 
 @pytest.fixture
-def dnsx_record_agent() -> dnsx_agent.DnsxAgent:
+def dnsx_record_agent(
+    agent_mock: list[message.Message],
+) -> dnsx_agent.DnsxAgent:
     """DNSX Agent fixture without arguments, on a healthcheck port unique to each build."""
+    del agent_mock
     with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
         definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
         settings = runtime_definitions.AgentSettings(
@@ -238,8 +244,11 @@ def dnsx_record_agent() -> dnsx_agent.DnsxAgent:
 
 
 @pytest.fixture
-def dnsx_record_wordlist_agent() -> dnsx_agent.DnsxAgent:
+def dnsx_record_wordlist_agent(
+    agent_mock: list[message.Message],
+) -> dnsx_agent.DnsxAgent:
     """DNSX Agent fixture with a wordlist, on a healthcheck port unique to each build."""
+    del agent_mock
     with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
         definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
         settings = runtime_definitions.AgentSettings(
