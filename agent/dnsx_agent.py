@@ -257,7 +257,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             domain,
         ]
 
-    def _run_dnsx_resolve(self, hosts: list[str]):
+    def _run_dnsx_resolve(self, hosts: list[str]) -> list[dict[str, Any]] | None:
         """Run dnsx on a file of hosts, one per line, and returns the results."""
         with tempfile.NamedTemporaryFile() as input_domain:
             input_domain.write("\n".join(hosts).encode())
