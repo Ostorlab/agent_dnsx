@@ -3,6 +3,7 @@
 import ipaddress
 import json
 import logging
+import pathlib
 import re
 import subprocess
 import tempfile
@@ -55,6 +56,19 @@ def _has_ptr_value(results: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _is_usable_wordlist(wordlist: str) -> bool:
+    """Check if a wordlist path is a readable file with at least one non-blank line."""
+    path = pathlib.Path(wordlist)
+    try:
+        if path.is_file() is False:
+            return False
+        with path.open(encoding="utf-8", errors="ignore") as lines:
+            return any(line.strip() != "" for line in lines)
+    except OSError:
+        # Unreadable, or removed after the check.
+        return False
+
+
 class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
     """dnsx open source Agent implementation."""
 
@@ -67,6 +81,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         persist_mixin.AgentPersistMixin.__init__(self, agent_settings)
         self._scope_domain_regex: str | None = self.args.get("scope_domain_regex")
         self._report_missing_ptr: bool = self.args.get("report_missing_ptr") is True
+        self._usable_wordlist: bool | None = None
 
     def process(self, message: m.Message) -> None:
         """Trigger dnsx scan and emits findings
@@ -99,10 +114,20 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         self._emit_tls_rpt(domain)
 
-        if wordlist is not None:
+        if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
             results = self._run_dnsx(domain, wordlist)
             if results is not None:
                 self._emit_brute_force_results(domain, results)
+
+    def _wordlist_is_usable(self, wordlist: str) -> bool:
+        """Check the wordlist once per agent: it does not change while the agent runs, so it is logged once."""
+        if self._usable_wordlist is None:
+            self._usable_wordlist = _is_usable_wordlist(wordlist)
+            if self._usable_wordlist is False:
+                logger.error(
+                    "skipping brute force, wordlist %s is missing or empty", wordlist
+                )
+        return self._usable_wordlist
 
     def _process_ip(self, message: m.Message) -> None:
         """Run a reverse PTR lookup for an IP asset and emit discovered hostnames."""

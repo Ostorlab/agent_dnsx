@@ -1,11 +1,13 @@
 """Unittests for Dnsx agent."""
 
 import logging
+import pathlib
 from collections.abc import Callable
 
 import pytest
 import pytest_subprocess
 from ostorlab.agent.message import message
+from ostorlab.testing import agent as agent_testing
 
 from agent import dnsx_agent
 
@@ -1494,3 +1496,220 @@ def testAgentDnsx_whenResolveAnswersForOtherHost_keepsQueriedDomainName(
     assert [(m.selector, m.data["name"]) for m in agent_mock] == [
         ("v3.asset.domain_name.dns_record", "ostorlab.co")
     ]
+
+
+_RESOLVE_COMMAND_STDOUT = (
+    '{"host":"ostorlab.co","resolver":["1.0.0.1:53"],"a":["164.90.232.184"],'
+    '"status_code":"NOERROR","timestamp":"2022-04-05T17:25:59.876762366+02:00"}'
+)
+_BRUTE_FORCE_COMMAND_STDOUT = (
+    '{"host":"www.ostorlab.co","resolver":["1.0.0.1:53"],'
+    '"cname":["ostorlab-public-website.netlify.com"],"status_code":"NOERROR",'
+    '"timestamp":"2022-04-05T17:25:59.876762366+02:00"}'
+)
+_TLS_RPT_STDOUT = (
+    '{"host":"_smtp._tls.ostorlab.co","resolver":["1.0.0.1:53"],'
+    '"txt":["v=TLSRPTv1; rua=mailto:tls@ostorlab.co"],"status_code":"NOERROR",'
+    '"timestamp":"2022-04-05T17:25:59.876762366+02:00"}'
+)
+
+
+def _register_wordlist_commands(
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    wordlist: str,
+) -> None:
+    """Register the resolution, TLS-RPT and brute force dnsx commands of a wordlist scan."""
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-ns",
+            "-txt",
+            "-ptr",
+            "-mx",
+            "-soa",
+            "-caa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        stdout=_RESOLVE_COMMAND_STDOUT,
+    )
+    register_tls_rpt_lookup(_TLS_RPT_STDOUT)
+    fp.register(
+        "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co",
+        stdout=_BRUTE_FORCE_COMMAND_STDOUT,
+    )
+
+
+@pytest.mark.parametrize("content", ["", "\n", "  \n\t\n"])
+def testAgentDnsx_whenWordlistFileIsEmpty_skipsBruteForceAndLogsError(
+    content: str,
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Tests that an empty wordlist file skips the brute force and logs the path at error level."""
+    wordlist = tmp_path / "empty.txt"
+    wordlist.write_text(content)
+    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    agent = dnsx_wordlist_agent_factory(str(wordlist))
+    agent.start()
+
+    with caplog.at_level(logging.INFO):
+        agent.process(scan_message)
+
+    brute_force_command = (
+        "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
+    )
+    error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert fp.call_count(brute_force_command) == 0
+    assert len(error_records) == 1
+    assert str(wordlist) in error_records[0].getMessage()
+    assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
+    assert len([m for m in agent_mock if m.data.get("record") == "tls_rpt"]) == 1
+    assert len([m for m in agent_mock if m.data.get("record") == "cname"]) == 0
+
+
+def testAgentDnsx_whenWordlistFileIsMissing_skipsBruteForceAndLogsError(
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Tests that a missing wordlist file skips the brute force and logs the path at error level."""
+    wordlist = tmp_path / "missing.txt"
+    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    agent = dnsx_wordlist_agent_factory(str(wordlist))
+    agent.start()
+
+    with caplog.at_level(logging.INFO):
+        agent.process(scan_message)
+
+    brute_force_command = (
+        "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
+    )
+    error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert fp.call_count(brute_force_command) == 0
+    assert len(error_records) == 1
+    assert str(wordlist) in error_records[0].getMessage()
+    assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
+    assert len([m for m in agent_mock if m.data.get("record") == "tls_rpt"]) == 1
+    assert len([m for m in agent_mock if m.data.get("record") == "cname"]) == 0
+
+
+def testAgentDnsx_whenWordlistFileCannotBeRead_skipsBruteForceAndLogsError(
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Tests that a wordlist that cannot be read skips the brute force instead of crashing."""
+    wordlist = tmp_path / "unreadable.txt"
+    wordlist.write_text("www\n")
+    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    agent = dnsx_wordlist_agent_factory(str(wordlist))
+    agent.start()
+
+    def _denied(*args: object, **kwargs: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(pathlib.Path, "is_file", lambda self: True)
+    monkeypatch.setattr(pathlib.Path, "open", _denied)
+
+    with caplog.at_level(logging.INFO):
+        agent.process(scan_message)
+
+    brute_force_command = (
+        "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
+    )
+    error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert fp.call_count(brute_force_command) == 0
+    assert len(error_records) == 1
+    assert str(wordlist) in error_records[0].getMessage()
+    assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
+
+
+def testAgentDnsx_whenWordlistIsUnusable_logsItOnceForSeveralDomains(
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Tests that the wordlist is checked and logged once per agent, not once per domain."""
+    wordlist = tmp_path / "missing.txt"
+    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    agent = dnsx_wordlist_agent_factory(str(wordlist))
+    agent.start()
+    other_domain = message.Message.from_data(
+        "v3.asset.domain_name", data={"name": "example.com"}
+    )
+
+    with caplog.at_level(logging.INFO):
+        agent.process(scan_message)
+        agent.process(other_domain)
+
+    error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(error_records) == 1
+    assert str(wordlist) in error_records[0].getMessage()
+
+
+def testAgentDnsx_whenWordlistFileHasEntries_runsBruteForce(
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Tests that a non-empty wordlist file runs the brute force once and logs no error."""
+    wordlist = tmp_path / "entries.txt"
+    wordlist.write_text("www\nmail\n")
+    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    agent = dnsx_wordlist_agent_factory(str(wordlist))
+    agent.start()
+
+    with caplog.at_level(logging.INFO):
+        agent.process(scan_message)
+
+    brute_force_command = (
+        "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
+    )
+    assert fp.call_count(brute_force_command) == 1
+    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 0
+    assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
+    assert len([m for m in agent_mock if m.data.get("record") == "tls_rpt"]) == 1
+    assert len([m for m in agent_mock if m.data.get("record") == "cname"]) == 1
