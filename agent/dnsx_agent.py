@@ -185,10 +185,15 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             )
 
     def _emit_discovered_host(self, host: str) -> None:
-        """Emits a brute-forced host as a domain name, once per scan."""
+        """Emits a brute-forced host as a domain name, once per scan.
+
+        The agent receives the domain names it emits, and the brute force already emitted the records
+        of the host, so the host is marked as processed to stop that message from scanning it again.
+        """
         if not self.set_add(b"agent_dnsx_brute_force_host", host):
             logger.info("host %s was emitted before, skipping", host)
             return
+        self.set_add(b"agent_dnsx_asset", host)
         self.emit(selector="v3.asset.domain_name", data={"name": host})
 
     def _run_dnsx(self, domain: str, wordlist: str | None = None):

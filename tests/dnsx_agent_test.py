@@ -1206,6 +1206,32 @@ def testAgentDnsx_whenBruteForceResolvesSubdomain_emitsRecordsAndDomainNameUnder
     assert agent_mock[1].data["values"] == ["1.1.1.1"]
 
 
+def testAgentDnsx_whenBruteForcedHostComesBackAsDomainName_doesNotScanItAgain(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """The agent receives the domain names it emits, so a brute-forced host is not resolved or brute-forced again."""
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "m31.ostorlab.co.", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+    dnsx_record_wordlist_agent.process(scan_message)
+    emitted = len(agent_mock)
+
+    dnsx_record_wordlist_agent.process(
+        message.Message.from_data(
+            "v3.asset.domain_name", data={"name": "m31.ostorlab.co"}
+        )
+    )
+
+    assert len(agent_mock) == emitted
+
+
 def testAgentDnsx_whenBruteForceHostHasCapitals_emitsLowercasedName(
     scan_message: message.Message,
     dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
