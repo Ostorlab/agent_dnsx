@@ -59,7 +59,11 @@ def _has_ptr_value(results: list[dict[str, Any]]) -> bool:
 def _is_usable_wordlist(wordlist: str) -> bool:
     """Check if a wordlist path is an existing, non-empty file."""
     path = pathlib.Path(wordlist)
-    return path.is_file() is True and path.stat().st_size > 0
+    try:
+        return path.is_file() is True and path.stat().st_size > 0
+    except OSError:
+        # Unreadable, or removed between the two checks.
+        return False
 
 
 class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):

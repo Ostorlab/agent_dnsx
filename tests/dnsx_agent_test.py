@@ -1108,6 +1108,44 @@ def testAgentDnsx_whenWordlistFileIsMissing_skipsBruteForceAndLogsError(
     assert len([m for m in agent_mock if m.data.get("record") == "cname"]) == 0
 
 
+def testAgentDnsx_whenWordlistFileCannotBeStatted_skipsBruteForceAndLogsError(
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Tests that a wordlist whose stat fails skips the brute force instead of crashing."""
+    wordlist = tmp_path / "unreadable.txt"
+    wordlist.write_text("www\n")
+    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    agent = dnsx_wordlist_agent_factory(str(wordlist))
+    agent.start()
+
+    def _denied(*args: object, **kwargs: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(pathlib.Path, "is_file", lambda self: True)
+    monkeypatch.setattr(pathlib.Path, "stat", _denied)
+
+    with caplog.at_level(logging.INFO):
+        agent.process(scan_message)
+
+    brute_force_command = (
+        "dnsx -silent -a -aaaa -cname -ns -txt -ptr -mx -soa -caa -resp -json "
+        f"-r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co -w {wordlist}"
+    )
+    error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert fp.call_count(brute_force_command) == 0
+    assert len(error_records) == 1
+    assert str(wordlist) in error_records[0].getMessage()
+    assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
+
+
 def testAgentDnsx_whenWordlistFileHasEntries_runsBruteForce(
     scan_message: message.Message,
     dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
