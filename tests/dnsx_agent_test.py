@@ -1148,23 +1148,33 @@ def testAgentDnsx_whenWordlistFileCannotBeRead_skipsBruteForceAndLogsError(
     assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
 
 
-def testAgentDnsx_whenWordlistIsUnusable_checksAndLogsItOnce(
+def testAgentDnsx_whenWordlistIsUnusable_logsItOnceForSeveralDomains(
+    scan_message: message.Message,
     dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
     tmp_path: pathlib.Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Tests that the wordlist is checked once per agent, not once per domain."""
+    """Tests that the wordlist is checked and logged once per agent, not once per domain."""
     wordlist = tmp_path / "missing.txt"
+    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
     agent = dnsx_wordlist_agent_factory(str(wordlist))
+    agent.start()
+    other_domain = message.Message.from_data(
+        "v3.asset.domain_name", data={"name": "example.com"}
+    )
 
     with caplog.at_level(logging.INFO):
-        first = agent._wordlist_is_usable(str(wordlist))
-        wordlist.write_text("www\n")
-        second = agent._wordlist_is_usable(str(wordlist))
+        agent.process(scan_message)
+        agent.process(other_domain)
 
-    assert first is False
-    assert second is False
-    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
+    error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(error_records) == 1
+    assert str(wordlist) in error_records[0].getMessage()
 
 
 def testAgentDnsx_whenWordlistFileHasEntries_runsBruteForce(
