@@ -1,10 +1,13 @@
 """Unittests for Dnsx agent."""
 
 import logging
+import pathlib
+from collections.abc import Callable
 
 import pytest
 import pytest_subprocess
 from ostorlab.agent.message import message
+from ostorlab.testing import agent as agent_testing
 
 from agent import dnsx_agent
 
@@ -1006,7 +1009,7 @@ _TLS_RPT_STDOUT = (
 
 def _register_wordlist_commands(
     fp: pytest_subprocess.FakeProcess,
-    register_tls_rpt_lookup,
+    register_tls_rpt_lookup: Callable[[str], None],
     wordlist: str,
 ) -> None:
     """Register the resolution, TLS-RPT and brute force dnsx commands of a wordlist scan."""
@@ -1041,15 +1044,15 @@ def _register_wordlist_commands(
 
 
 def testAgentDnsx_whenWordlistFileIsEmpty_skipsBruteForceAndLogsError(
-    scan_message,
-    dnsx_wordlist_agent_factory,
-    agent_mock,
-    agent_persist_mock,
-    fp,
-    register_tls_rpt_lookup,
-    tmp_path,
-    caplog,
-):
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Tests that an empty wordlist file skips the brute force and logs the path at error level."""
     wordlist = tmp_path / "empty.txt"
     wordlist.touch()
@@ -1074,15 +1077,15 @@ def testAgentDnsx_whenWordlistFileIsEmpty_skipsBruteForceAndLogsError(
 
 
 def testAgentDnsx_whenWordlistFileIsMissing_skipsBruteForceAndLogsError(
-    scan_message,
-    dnsx_wordlist_agent_factory,
-    agent_mock,
-    agent_persist_mock,
-    fp,
-    register_tls_rpt_lookup,
-    tmp_path,
-    caplog,
-):
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Tests that a missing wordlist file skips the brute force and logs the path at error level."""
     wordlist = tmp_path / "missing.txt"
     _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
@@ -1106,15 +1109,15 @@ def testAgentDnsx_whenWordlistFileIsMissing_skipsBruteForceAndLogsError(
 
 
 def testAgentDnsx_whenWordlistFileHasEntries_runsBruteForce(
-    scan_message,
-    dnsx_wordlist_agent_factory,
-    agent_mock,
-    agent_persist_mock,
-    fp,
-    register_tls_rpt_lookup,
-    tmp_path,
-    caplog,
-):
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: agent_testing.Storage,
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[[str], None],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Tests that a non-empty wordlist file runs the brute force once and logs no error."""
     wordlist = tmp_path / "entries.txt"
     wordlist.write_text("www\nmail\n")
