@@ -232,8 +232,16 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         command = self._prepare_command_discover(domain, wordlist)
         logger.debug("running command %s", command)
         result = subprocess.run(command, capture_output=True, check=False)
-        if result.returncode != 0 or result.stdout == b"":
-            logger.warning("Empty result file for domain %s", domain)
+        if result.returncode != 0:
+            logger.warning(
+                "dnsx discovery failed for domain %s (exit %s): %s",
+                domain,
+                result.returncode,
+                result.stderr.decode(errors="replace").strip(),
+            )
+            return []
+        if result.stdout == b"":
+            logger.warning("no host discovered for domain %s", domain)
             return []
         return [
             line.strip()
@@ -270,7 +278,12 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     json.loads(l) for l in result.stdout.decode().split("\n") if l != ""
                 ]
             else:
-                logger.warning("Empty result file for hosts %s", hosts)
+                # The discovered hosts can be many, so only their count and the first one are logged.
+                logger.warning(
+                    "dnsx returned no result for %d hosts, first %s",
+                    len(hosts),
+                    hosts[0] if len(hosts) > 0 else None,
+                )
 
     def _prepare_command_resolve(self, domain_file: str) -> list[str]:
         """Prepare dnsx command."""

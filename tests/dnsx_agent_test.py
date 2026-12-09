@@ -1858,3 +1858,88 @@ def testAgentDnsx_whenDiscoveryOutputIsBlank_runsNoHostResolveAndEmitsNothing(
 
     assert len(fp.calls) == 3
     assert len(agent_mock) == 0
+
+
+def _register_empty_first_resolve(fp: pytest_subprocess.FakeProcess) -> None:
+    """Register the first resolve of the queried domain, returning nothing."""
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-ns",
+            "-txt",
+            "-ptr",
+            "-mx",
+            "-soa",
+            "-caa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        stdout="",
+    )
+
+
+def testAgentDnsx_whenBruteForceDiscoveryFails_logsExitCodeAndStderr(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed discovery run logs dnsx's exit code and error, not an empty result."""
+    _register_empty_first_resolve(fp)
+    fp.register(
+        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        returncode=1,
+        stderr="flag provided but not defined",
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    with caplog.at_level(logging.WARNING):
+        dnsx_record_wordlist_agent.process(scan_message)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        "exit 1" in text and "flag provided but not defined" in text
+        for text in messages
+    )
+
+
+def testAgentDnsx_whenBruteForcedHostsResolveToNothing_logsTheirCountNotTheirNames(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An empty resolve of the discovered hosts logs how many there were, not every name."""
+    hosts = [f"h{index}.ostorlab.co" for index in range(50)]
+    _register_empty_first_resolve(fp)
+    fp.register(
+        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        stdout="\n".join(hosts),
+    )
+    _register_empty_first_resolve(fp)
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    with caplog.at_level(logging.WARNING):
+        dnsx_record_wordlist_agent.process(scan_message)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("50" in text and "ostorlab.co" in text for text in messages)
+    assert all("h49.ostorlab.co" not in text for text in messages)
