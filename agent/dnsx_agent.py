@@ -131,16 +131,18 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         """
         domain = domain.rstrip(".").lower()
         max_subdomains = self.args.get("max_subdomains")
-        kept: list[str] = []
-        subdomains: set[str] = set()
-        for host in dict.fromkeys(hosts):
+        kept: dict[str, None] = {}
+        subdomain_count = 0
+        for host in hosts:
             normalized = host.rstrip(".").lower()
-            if normalized != domain and normalized not in subdomains:
-                if max_subdomains is not None and len(subdomains) >= max_subdomains:
+            if normalized in kept:
+                continue
+            if normalized != domain:
+                if max_subdomains is not None and subdomain_count >= max_subdomains:
                     continue
-                subdomains.add(normalized)
-            kept.append(host)
-        return kept
+                subdomain_count += 1
+            kept[normalized] = None
+        return list(kept)
 
     def _wordlist_is_usable(self, wordlist: str) -> bool:
         """Check the wordlist once per agent: it does not change while the agent runs, so it is logged once."""
