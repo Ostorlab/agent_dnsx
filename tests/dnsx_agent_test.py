@@ -1229,6 +1229,27 @@ def testAgentDnsx_whenBruteForceHostHasCapitals_emitsLowercasedName(
     ]
 
 
+def testAgentDnsx_whenQueriedDomainHasCapitalsAndTrailingDot_keepsItsSubdomains(
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+) -> None:
+    """The queried domain is normalized like the host, so its subdomains are not dropped."""
+    dnsx_record_wordlist_agent._emit_brute_force_results(
+        "Ostorlab.co.",
+        [
+            {"host": "WWW.Ostorlab.co.", "a": ["1.1.1.1"]},
+            {"host": "ostorlab.co", "a": ["2.2.2.2"]},
+        ],
+    )
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "www.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "www.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "ostorlab.co"),
+    ]
+
+
 def testAgentDnsx_whenBruteForceHostFoundTwiceInARun_emitsOneDomainName(
     scan_message: message.Message,
     dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,

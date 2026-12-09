@@ -162,6 +162,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         as a domain name. `max_subdomains` caps the distinct discovered hosts of the run, the queried
         domain does not count.
         """
+        domain = domain.rstrip(".").lower()
         max_subdomains = self.args.get("max_subdomains")
         discovered_hosts: set[str] = set()
         for record in result_parser.parse_results(results):
