@@ -1,6 +1,7 @@
 """Unittests for Dnsx agent."""
 
 import logging
+from collections.abc import Callable
 
 import pytest
 import pytest_subprocess
@@ -994,7 +995,7 @@ def testAgentDnsx_whenWordlistConfigured_onlyBruteForceCommandCarriesWildcardOpt
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
-    register_tls_rpt_lookup,
+    register_tls_rpt_lookup: Callable[..., None],
 ) -> None:
     """Only the wordlist brute force asks dnsx to filter wildcard answers."""
     brute_force_command = (
@@ -1059,7 +1060,7 @@ def testAgentDnsx_whenIPAsset_ptrLookupCarriesNoWildcardOption(
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
-    register_ptr_lookup,
+    register_ptr_lookup: Callable[..., None],
 ) -> None:
     """The PTR lookup of an IP asset never filters wildcard answers."""
     register_ptr_lookup()
@@ -1077,7 +1078,7 @@ def testAgentDnsx_whenWildcardFilteredBruteForceOutputIsEmpty_emitsNoBruteForceR
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
-    register_tls_rpt_lookup,
+    register_tls_rpt_lookup: Callable[..., None],
 ) -> None:
     """A wildcard domain whose every brute-forced host is filtered out yields no record."""
     fp.register(
@@ -1122,7 +1123,7 @@ def testAgentDnsx_whenWildcardFilteredBruteForceKeepsOneHost_emitsOnlyThatHostRe
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
-    register_tls_rpt_lookup,
+    register_tls_rpt_lookup: Callable[..., None],
 ) -> None:
     """The one host that survives the wildcard filter is the only one reported."""
     fp.register(
