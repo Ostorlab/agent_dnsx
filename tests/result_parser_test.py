@@ -89,3 +89,33 @@ def testParseResults_whenSoaIsListOfStrings_yieldsValuesUnchanged():
     }
 
     assert records["soa"] == ["dns1.p04.nsone.net.", "hostmaster.nsone.net."]
+
+
+def testParseResults_whenResultHasHost_setsHostOnEveryRecordIncludingSoa():
+    """The host that resolved is kept on each record of its result."""
+    results = [
+        {
+            "host": "m31.ostorlab.co",
+            "a": ["1.1.1.1"],
+            "soa": [{"ns": "dns1.p04.nsone.net.", "serial": 7}],
+        }
+    ]
+
+    records = list(result_parser.parse_results(results))
+
+    assert [(record.record, record.host) for record in records] == [
+        ("a", "m31.ostorlab.co"),
+        ("soa", "m31.ostorlab.co"),
+    ]
+    assert records[0].value == ["1.1.1.1"]
+    assert records[1].value == ["dns1.p04.nsone.net. . 7 0 0 0 0"]
+
+
+def testParseResults_whenResultHasNoHost_setsHostToNone():
+    """A result without a host yields records with no host."""
+    results = [{"a": ["1.1.1.1"]}]
+
+    records = list(result_parser.parse_results(results))
+
+    assert records == [result_parser.Record(record="a", value=["1.1.1.1"])]
+    assert records[0].host is None

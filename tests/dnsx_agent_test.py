@@ -171,8 +171,12 @@ def testAgentDnsx_whenMaxSubDomainsSet_runScan(
     test_agent3.start()
     test_agent3.process(scan_message)
 
-    assert len(agent_mock) == 4
+    # 2 capped resolve records, then the 4 records of the brute-forced host www.ostorlab.co and its domain name.
+    assert len(agent_mock) == 7
     assert agent_mock[0].selector == "v3.asset.domain_name.dns_record"
+    assert [m.data["name"] for m in agent_mock[:2]] == ["ostorlab.co", "ostorlab.co"]
+    assert [m.data["name"] for m in agent_mock[2:]] == ["www.ostorlab.co"] * 5
+    assert [m.selector for m in agent_mock].count("v3.asset.domain_name") == 1
 
 
 def testAgentDnsx_withDomainScopeArgAndDomainMessageInScope_runScan(
@@ -1170,4 +1174,276 @@ def testAgentDnsx_whenWildcardFilteredBruteForceKeepsOneHost_emitsOnlyThatHostRe
         ("a", ("164.90.232.184",)),
         ("cname", ("admin.netlify.com",)),
     }
-    assert len(agent_mock) == 2
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "admin.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "admin.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "admin.ostorlab.co"),
+    ]
+
+
+def testAgentDnsx_whenBruteForceResolvesSubdomain_emitsRecordsAndDomainNameUnderIt(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """A brute-forced host is the name of its records and is emitted as a domain name."""
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "m31.ostorlab.co.", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "m31.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "m31.ostorlab.co"),
+    ]
+    assert agent_mock[1].data["record"] == "a"
+    assert agent_mock[1].data["values"] == ["1.1.1.1"]
+
+
+def testAgentDnsx_whenBruteForceHostHasCapitals_emitsLowercasedName(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """DNS names are case insensitive, so the host is lowercased."""
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "WWW.Ostorlab.co", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "www.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "www.ostorlab.co"),
+    ]
+
+
+def testAgentDnsx_whenBruteForceHostFoundTwiceInARun_emitsOneDomainName(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """A host repeated in the dnsx output is emitted as a domain name once."""
+    register_brute_force_lookup(
+        "ostorlab.co",
+        [
+            {"host": "m31.ostorlab.co", "a": ["1.1.1.1"]},
+            {"host": "m31.ostorlab.co", "aaaa": ["2606:4700:4700::1111"]},
+        ],
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    selectors = [m.selector for m in agent_mock]
+    assert selectors.count("v3.asset.domain_name.dns_record") == 2
+    assert selectors.count("v3.asset.domain_name") == 1
+
+
+def testAgentDnsx_whenBruteForceHostFoundFromTwoMessages_emitsOneDomainName(
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """A host found by the brute force of two messages is emitted as a domain name once per scan."""
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "m31.ostorlab.co", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+    domain_message = message.Message.from_data(
+        "v3.asset.domain_name", data={"name": "ostorlab.co"}
+    )
+
+    dnsx_record_wordlist_agent.process(domain_message)
+    agent_persist_mock.pop(b"agent_dnsx_asset")
+    register_brute_force_lookup(
+        "ostorlab.co", [{"host": "m31.ostorlab.co", "a": ["1.1.1.1"]}]
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.process(domain_message)
+
+    selectors = [m.selector for m in agent_mock]
+    assert selectors.count("v3.asset.domain_name.dns_record") == 2
+    assert selectors.count("v3.asset.domain_name") == 1
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"host": "ostorlab.co", "a": ["1.1.1.1"]},
+        {"host": "Ostorlab.co.", "a": ["1.1.1.1"]},
+        {"a": ["1.1.1.1"]},
+    ],
+)
+def testAgentDnsx_whenBruteForceResultIsQueriedDomain_emitsNoDomainName(
+    result: dict[str, object],
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """Records of the queried domain keep its name and are not a discovered domain."""
+    register_brute_force_lookup("ostorlab.co", [result])
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name.dns_record", "ostorlab.co")
+    ]
+
+
+@pytest.mark.parametrize(
+    "host", ["evil.test", "notostorlab.co", "ostorlab.co.evil.test"]
+)
+def testAgentDnsx_whenBruteForceHostIsOutsideQueriedDomain_emitsNothing(
+    host: str,
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """A host that is not the queried domain or one of its subdomains is untrusted and dropped."""
+    register_brute_force_lookup("ostorlab.co", [{"host": host, "a": ["1.1.1.1"]}])
+    register_tls_rpt_lookup()
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert len(agent_mock) == 0
+
+
+def testAgentDnsx_whenMaxSubdomainsIsOne_emitsOnlyOneBruteForcedHost(
+    scan_message: message.Message,
+    build_max_subdomains_agent: Callable[[int], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """The cap counts distinct hosts, the first one keeps all its records and later hosts are dropped."""
+    register_brute_force_lookup(
+        "ostorlab.co",
+        [
+            {
+                "host": "a.ostorlab.co",
+                "a": ["1.1.1.1"],
+                "aaaa": ["2606:4700:4700::1111"],
+            },
+            {"host": "b.ostorlab.co", "a": ["1.1.1.2"]},
+        ],
+    )
+    register_tls_rpt_lookup()
+    agent = build_max_subdomains_agent(1)
+    agent.start()
+
+    agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name", "a.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "a.ostorlab.co"),
+        ("v3.asset.domain_name.dns_record", "a.ostorlab.co"),
+    ]
+
+
+def testAgentDnsx_whenMaxSubdomainsIsTwo_queriedDomainDoesNotCountTowardTheCap(
+    scan_message: message.Message,
+    build_max_subdomains_agent: Callable[[int], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_brute_force_lookup: Callable[..., None],
+) -> None:
+    """Three subdomain hosts and the queried domain yield exactly two announced hosts."""
+    register_brute_force_lookup(
+        "ostorlab.co",
+        [
+            {"host": "ostorlab.co", "a": ["1.1.1.1"]},
+            {"host": "a.ostorlab.co", "a": ["1.1.1.2"]},
+            {"host": "b.ostorlab.co", "a": ["1.1.1.3"]},
+            {"host": "c.ostorlab.co", "a": ["1.1.1.4"]},
+            {"host": "a.ostorlab.co", "aaaa": ["2606:4700:4700::1111"]},
+        ],
+    )
+    register_tls_rpt_lookup()
+    agent = build_max_subdomains_agent(2)
+    agent.start()
+
+    agent.process(scan_message)
+
+    announced = [
+        m.data["name"] for m in agent_mock if m.selector == "v3.asset.domain_name"
+    ]
+    assert announced == ["a.ostorlab.co", "b.ostorlab.co"]
+    assert [
+        m.data["name"] for m in agent_mock if m.selector.endswith("dns_record")
+    ] == [
+        "ostorlab.co",
+        "a.ostorlab.co",
+        "b.ostorlab.co",
+        "a.ostorlab.co",
+    ]
+
+
+def testAgentDnsx_whenResolveAnswersForOtherHost_keepsQueriedDomainName(
+    scan_message: message.Message,
+    dnsx_record_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+) -> None:
+    """The resolve path is unchanged: records stay under the queried domain."""
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-ns",
+            "-txt",
+            "-ptr",
+            "-mx",
+            "-soa",
+            "-caa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        stdout='{"host":"www.ostorlab.co","a":["1.1.1.1"]}',
+    )
+    register_tls_rpt_lookup()
+    dnsx_record_agent.start()
+
+    dnsx_record_agent.process(scan_message)
+
+    assert [(m.selector, m.data["name"]) for m in agent_mock] == [
+        ("v3.asset.domain_name.dns_record", "ostorlab.co")
+    ]

@@ -102,7 +102,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         if wordlist is not None:
             results = self._run_dnsx(domain, wordlist)
             if results is not None:
-                self._emit_results(domain, results)
+                self._emit_brute_force_results(domain, results)
 
     def _process_ip(self, message: m.Message) -> None:
         """Run a reverse PTR lookup for an IP asset and emit discovered hostnames."""
@@ -154,6 +154,41 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     },
                 )
                 counter += 1
+
+    def _emit_brute_force_results(self, domain: str, results: list) -> None:
+        """Emits the records of a brute force run under the host that resolved.
+
+        Hosts outside the queried domain are dropped. Each discovered host is emitted once per scan
+        as a domain name. `max_subdomains` caps the distinct discovered hosts of the run, the queried
+        domain does not count.
+        """
+        max_subdomains = self.args.get("max_subdomains")
+        discovered_hosts: set[str] = set()
+        for record in result_parser.parse_results(results):
+            host = domain if record.host is None else record.host.rstrip(".").lower()
+            if host != domain and host.endswith(f".{domain}") is False:
+                logger.info("dropping record of host %s, not under %s", host, domain)
+                continue
+            if host != domain and host not in discovered_hosts:
+                if (
+                    max_subdomains is not None
+                    and len(discovered_hosts) >= max_subdomains
+                ):
+                    continue
+                discovered_hosts.add(host)
+                self._emit_discovered_host(host)
+            logger.info("emitting result for %s", record)
+            self.emit(
+                selector="v3.asset.domain_name.dns_record",
+                data={"name": host, "record": record.record, "values": record.value},
+            )
+
+    def _emit_discovered_host(self, host: str) -> None:
+        """Emits a brute-forced host as a domain name, once per scan."""
+        if not self.set_add(b"agent_dnsx_brute_force_host", host):
+            logger.info("host %s was emitted before, skipping", host)
+            return
+        self.emit(selector="v3.asset.domain_name", data={"name": host})
 
     def _run_dnsx(self, domain: str, wordlist: str | None = None):
         """Run dnsx and returns the results."""
