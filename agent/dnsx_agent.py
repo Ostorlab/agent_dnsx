@@ -190,7 +190,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         ]
 
         if wordlist is not None:
-            command.extend(["-w", wordlist])
+            command.extend(["-w", wordlist, "-wd", domain])
         return command
 
     def _run_dnsx_resolve(self, domain: str):
