@@ -124,7 +124,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     self._emit_brute_force_results(domain, results)
 
     def _cap_discovered_hosts(self, domain: str, hosts: list[str]) -> list[str]:
-        """Dedupe the discovered hosts and keep the first `max_subdomains` subdomains.
+        """Dedupe the discovered hosts under the queried domain and keep the first `max_subdomains` subdomains.
 
         Records of hosts past the cap are never emitted, so resolving them would only waste DNS lookups.
         The queried domain does not count toward the cap, as in `_emit_brute_force_results`.
@@ -136,6 +136,9 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         for host in hosts:
             normalized = host.rstrip(".").lower()
             if normalized in kept:
+                continue
+            if normalized != domain and normalized.endswith(f".{domain}") is False:
+                logger.info("dropping host %s, not under %s", normalized, domain)
                 continue
             if normalized != domain:
                 if max_subdomains is not None and subdomain_count >= max_subdomains:
