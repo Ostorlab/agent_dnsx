@@ -1043,7 +1043,9 @@ def _register_wordlist_commands(
     )
 
 
+@pytest.mark.parametrize("content", ["", "\n", "  \n\t\n"])
 def testAgentDnsx_whenWordlistFileIsEmpty_skipsBruteForceAndLogsError(
+    content: str,
     scan_message: message.Message,
     dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
     agent_mock: list[message.Message],
@@ -1055,7 +1057,7 @@ def testAgentDnsx_whenWordlistFileIsEmpty_skipsBruteForceAndLogsError(
 ) -> None:
     """Tests that an empty wordlist file skips the brute force and logs the path at error level."""
     wordlist = tmp_path / "empty.txt"
-    wordlist.touch()
+    wordlist.write_text(content)
     _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
     agent = dnsx_wordlist_agent_factory(str(wordlist))
     agent.start()
@@ -1108,7 +1110,7 @@ def testAgentDnsx_whenWordlistFileIsMissing_skipsBruteForceAndLogsError(
     assert len([m for m in agent_mock if m.data.get("record") == "cname"]) == 0
 
 
-def testAgentDnsx_whenWordlistFileCannotBeStatted_skipsBruteForceAndLogsError(
+def testAgentDnsx_whenWordlistFileCannotBeRead_skipsBruteForceAndLogsError(
     scan_message: message.Message,
     dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
     agent_mock: list[message.Message],
@@ -1119,7 +1121,7 @@ def testAgentDnsx_whenWordlistFileCannotBeStatted_skipsBruteForceAndLogsError(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Tests that a wordlist whose stat fails skips the brute force instead of crashing."""
+    """Tests that a wordlist that cannot be read skips the brute force instead of crashing."""
     wordlist = tmp_path / "unreadable.txt"
     wordlist.write_text("www\n")
     _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
@@ -1130,7 +1132,7 @@ def testAgentDnsx_whenWordlistFileCannotBeStatted_skipsBruteForceAndLogsError(
         raise PermissionError("denied")
 
     monkeypatch.setattr(pathlib.Path, "is_file", lambda self: True)
-    monkeypatch.setattr(pathlib.Path, "stat", _denied)
+    monkeypatch.setattr(pathlib.Path, "open", _denied)
 
     with caplog.at_level(logging.INFO):
         agent.process(scan_message)
@@ -1144,6 +1146,25 @@ def testAgentDnsx_whenWordlistFileCannotBeStatted_skipsBruteForceAndLogsError(
     assert len(error_records) == 1
     assert str(wordlist) in error_records[0].getMessage()
     assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
+
+
+def testAgentDnsx_whenWordlistIsUnusable_checksAndLogsItOnce(
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Tests that the wordlist is checked once per agent, not once per domain."""
+    wordlist = tmp_path / "missing.txt"
+    agent = dnsx_wordlist_agent_factory(str(wordlist))
+
+    with caplog.at_level(logging.INFO):
+        first = agent._wordlist_is_usable(str(wordlist))
+        wordlist.write_text("www\n")
+        second = agent._wordlist_is_usable(str(wordlist))
+
+    assert first is False
+    assert second is False
+    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
 
 
 def testAgentDnsx_whenWordlistFileHasEntries_runsBruteForce(
