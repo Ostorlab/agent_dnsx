@@ -6,7 +6,7 @@ COPY requirement.txt /requirement.txt
 RUN pip install --prefix=/install -r /requirement.txt
 
 FROM golang:1.26-alpine AS go-build-env
-RUN go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@latest
+RUN go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@v1.3.1
 
 FROM base
 COPY --from=builder /install /usr/local

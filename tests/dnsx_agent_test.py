@@ -13,6 +13,41 @@ from ostorlab.testing import agent as agent_testing
 from agent import dnsx_agent
 
 
+def _host_resolve_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
+    """The dnsx command resolving a file of hosts."""
+    return [
+        "dnsx",
+        "-silent",
+        "-a",
+        "-aaaa",
+        "-cname",
+        "-ns",
+        "-txt",
+        "-ptr",
+        "-mx",
+        "-soa",
+        "-caa",
+        "-resp",
+        "-json",
+        "-r",
+        dnsx_agent._DNSX_RESOLVERS,
+        "-l",
+        fp.any(max=1),
+    ]
+
+
+def _hosts_file_recorder(
+    resolved_files: list[list[str]],
+) -> Callable[[pytest_subprocess.fake_popen.FakePopen], None]:
+    """A callback appending the hosts of the file passed to a resolve run to `resolved_files`."""
+
+    def _record_hosts(process: pytest_subprocess.fake_popen.FakePopen) -> None:
+        hosts_file = pathlib.Path(str(process.args[-1]))
+        resolved_files.append(hosts_file.read_text().splitlines())
+
+    return _record_hosts
+
+
 def _register_brute_force(
     fp: pytest_subprocess.FakeProcess,
     resolve_stdout: str,
@@ -28,28 +63,7 @@ def _register_brute_force(
         stdout="\n".join(hosts),
     )
     if len(hosts) > 0:
-        fp.register(
-            [
-                "dnsx",
-                "-silent",
-                "-a",
-                "-aaaa",
-                "-cname",
-                "-ns",
-                "-txt",
-                "-ptr",
-                "-mx",
-                "-soa",
-                "-caa",
-                "-resp",
-                "-json",
-                "-r",
-                dnsx_agent._DNSX_RESOLVERS,
-                "-l",
-                fp.any(max=1),
-            ],
-            stdout=resolve_stdout,
-        )
+        fp.register(_host_resolve_command(fp), stdout=resolve_stdout)
 
 
 def testAgentDnsx_whenDomainNameAssetWithWordlist_runScan(
@@ -1945,29 +1959,6 @@ def testAgentDnsx_whenBruteForcedHostsResolveToNothing_logsTheirCountNotTheirNam
     assert all("h49.ostorlab.co" not in text for text in messages)
 
 
-def _host_resolve_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
-    """The dnsx command resolving a file of hosts."""
-    return [
-        "dnsx",
-        "-silent",
-        "-a",
-        "-aaaa",
-        "-cname",
-        "-ns",
-        "-txt",
-        "-ptr",
-        "-mx",
-        "-soa",
-        "-caa",
-        "-resp",
-        "-json",
-        "-r",
-        dnsx_agent._DNSX_RESOLVERS,
-        "-l",
-        fp.any(max=1),
-    ]
-
-
 def testAgentDnsx_whenHostResolveFails_logsExitCodeAndStderr(
     scan_message: message.Message,
     dnsx_record_agent: dnsx_agent.DnsxAgent,
@@ -2005,17 +1996,17 @@ def testAgentDnsx_whenMaxSubdomainsIsSet_resolvesOnlyTheCappedDiscoveredHosts(
     """Hosts past the cap are never emitted, so they are not resolved either."""
     resolved_files: list[list[str]] = []
 
-    def _record_hosts(process: pytest_subprocess.fake_popen.FakePopen) -> None:
-        hosts_file = pathlib.Path(str(process.args[-1]))
-        resolved_files.append(hosts_file.read_text().splitlines())
-
     fp.register(_host_resolve_command(fp), stdout="")
     fp.register(
         f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
         "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout="a.ostorlab.co\nb.ostorlab.co\na.ostorlab.co\nc.ostorlab.co\nd.ostorlab.co",
     )
-    fp.register(_host_resolve_command(fp), stdout="", callback=_record_hosts)
+    fp.register(
+        _host_resolve_command(fp),
+        stdout="",
+        callback=_hosts_file_recorder(resolved_files),
+    )
     register_tls_rpt_lookup()
     agent = build_max_subdomains_agent(2)
     agent.start()
@@ -2036,17 +2027,17 @@ def testAgentDnsx_whenDiscoveryReturnsCaseAndDotVariants_resolvesEachHostOnce(
     """Hosts that only differ by case or a trailing dot are written once to the resolve file."""
     resolved_files: list[list[str]] = []
 
-    def _record_hosts(process: pytest_subprocess.fake_popen.FakePopen) -> None:
-        hosts_file = pathlib.Path(str(process.args[-1]))
-        resolved_files.append(hosts_file.read_text().splitlines())
-
     fp.register(_host_resolve_command(fp), stdout="")
     fp.register(
         f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
         "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout="WWW.ostorlab.co\nwww.ostorlab.co\nwww.ostorlab.co.\napi.ostorlab.co",
     )
-    fp.register(_host_resolve_command(fp), stdout="", callback=_record_hosts)
+    fp.register(
+        _host_resolve_command(fp),
+        stdout="",
+        callback=_hosts_file_recorder(resolved_files),
+    )
     register_tls_rpt_lookup()
     dnsx_record_wordlist_agent.start()
 
@@ -2066,17 +2057,17 @@ def testAgentDnsx_whenDiscoveryPrintsHostOutsideDomain_doesNotResolveOrCountIt(
     """A stray line outside the queried domain takes no cap slot and is not resolved."""
     resolved_files: list[list[str]] = []
 
-    def _record_hosts(process: pytest_subprocess.fake_popen.FakePopen) -> None:
-        hosts_file = pathlib.Path(str(process.args[-1]))
-        resolved_files.append(hosts_file.read_text().splitlines())
-
     fp.register(_host_resolve_command(fp), stdout="")
     fp.register(
         f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
         "-w agent/wordlists/100_list.txt -wd ostorlab.co",
         stdout="evil.example.com\nnotostorlab.co\na.ostorlab.co",
     )
-    fp.register(_host_resolve_command(fp), stdout="", callback=_record_hosts)
+    fp.register(
+        _host_resolve_command(fp),
+        stdout="",
+        callback=_hosts_file_recorder(resolved_files),
+    )
     register_tls_rpt_lookup()
     agent = build_max_subdomains_agent(1)
     agent.start()
