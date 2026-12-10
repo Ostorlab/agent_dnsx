@@ -1811,15 +1811,16 @@ def testAgentDnsx_whenWordlistConfigured_discoveryKeepsWildcardFilterWithoutJson
     )
 
 
-def testAgentDnsx_whenDiscoveryOutputIsBlank_runsNoHostResolveAndEmitsNothing(
+def testAgentDnsx_whenDiscoveryOutputIsBlank_runsNoHostResolveAndWarns(
     scan_message: message.Message,
     dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
     register_tls_rpt_lookup: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Blank discovery lines are no host, so only the domain resolve, TLS-RPT and discovery run."""
+    """Blank discovery lines are no host: only the domain resolve, TLS-RPT and discovery run, and a warning is logged."""
     fp.register(
         _host_resolve_command(fp),
         stdout="",
@@ -1832,10 +1833,12 @@ def testAgentDnsx_whenDiscoveryOutputIsBlank_runsNoHostResolveAndEmitsNothing(
     register_tls_rpt_lookup()
     dnsx_record_wordlist_agent.start()
 
-    dnsx_record_wordlist_agent.process(scan_message)
+    with caplog.at_level(logging.WARNING):
+        dnsx_record_wordlist_agent.process(scan_message)
 
     assert len(fp.calls) == 3
     assert len(agent_mock) == 0
+    assert "no host discovered for domain ostorlab.co" in caplog.text
 
 
 def _register_empty_first_resolve(fp: pytest_subprocess.FakeProcess) -> None:

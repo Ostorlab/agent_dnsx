@@ -266,14 +266,14 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                 result.stderr.decode(errors="replace").strip(),
             )
             return []
-        if result.stdout == b"":
-            logger.warning("no host discovered for domain %s", domain)
-            return []
-        return [
+        hosts = [
             line.strip()
             for line in result.stdout.decode().splitlines()
             if line.strip() != ""
         ]
+        if len(hosts) == 0:
+            logger.warning("no host discovered for domain %s", domain)
+        return hosts
 
     def _prepare_command_discover(self, domain: str, wordlist: str) -> list[str]:
         """Prepare the dnsx brute force command that prints the hosts of the wordlist that resolve."""
