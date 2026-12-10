@@ -1757,25 +1757,7 @@ def testAgentDnsx_whenBruteForceDiscoversHosts_emitsRecordsAndDomainNameForEachH
 ) -> None:
     """The hosts printed by the discovery are resolved and emitted under their own names."""
     fp.register(
-        [
-            "dnsx",
-            "-silent",
-            "-a",
-            "-aaaa",
-            "-cname",
-            "-ns",
-            "-txt",
-            "-ptr",
-            "-mx",
-            "-soa",
-            "-caa",
-            "-resp",
-            "-json",
-            "-r",
-            dnsx_agent._DNSX_RESOLVERS,
-            "-l",
-            fp.any(max=1),
-        ],
+        _host_resolve_command(fp),
         stdout="",
     )
     _register_brute_force(
@@ -1839,25 +1821,7 @@ def testAgentDnsx_whenDiscoveryOutputIsBlank_runsNoHostResolveAndEmitsNothing(
 ) -> None:
     """Blank discovery lines are no host, so only the domain resolve, TLS-RPT and discovery run."""
     fp.register(
-        [
-            "dnsx",
-            "-silent",
-            "-a",
-            "-aaaa",
-            "-cname",
-            "-ns",
-            "-txt",
-            "-ptr",
-            "-mx",
-            "-soa",
-            "-caa",
-            "-resp",
-            "-json",
-            "-r",
-            dnsx_agent._DNSX_RESOLVERS,
-            "-l",
-            fp.any(max=1),
-        ],
+        _host_resolve_command(fp),
         stdout="",
     )
     fp.register(
@@ -1877,25 +1841,7 @@ def testAgentDnsx_whenDiscoveryOutputIsBlank_runsNoHostResolveAndEmitsNothing(
 def _register_empty_first_resolve(fp: pytest_subprocess.FakeProcess) -> None:
     """Register the first resolve of the queried domain, returning nothing."""
     fp.register(
-        [
-            "dnsx",
-            "-silent",
-            "-a",
-            "-aaaa",
-            "-cname",
-            "-ns",
-            "-txt",
-            "-ptr",
-            "-mx",
-            "-soa",
-            "-caa",
-            "-resp",
-            "-json",
-            "-r",
-            dnsx_agent._DNSX_RESOLVERS,
-            "-l",
-            fp.any(max=1),
-        ],
+        _host_resolve_command(fp),
         stdout="",
     )
 
