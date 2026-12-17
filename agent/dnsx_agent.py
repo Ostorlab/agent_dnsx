@@ -192,7 +192,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         counter = 0
         for record in result_parser.parse_results(results):
-            if self.args.get("max_subdomains") is not None and counter > self.args.get(
+            if self.args.get("max_subdomains") is not None and counter >= self.args.get(
                 "max_subdomains"
             ):
                 break

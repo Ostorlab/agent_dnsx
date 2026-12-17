@@ -173,13 +173,13 @@ def testAgentDnsx_whenDomainNameAsset_runScan(
 
 
 def testAgentDnsx_whenMaxSubDomainsSet_runScan(
-    scan_message,
-    test_agent3,
-    agent_mock,
-    agent_persist_mock,
-    fp,
-    register_tls_rpt_lookup,
-):
+    scan_message: message.Message,
+    test_agent3: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+) -> None:
     """Tests running the agent and emitting vulnerabilities."""
     fp.register(
         [
@@ -221,11 +221,10 @@ def testAgentDnsx_whenMaxSubDomainsSet_runScan(
     test_agent3.start()
     test_agent3.process(scan_message)
 
-    # 2 capped resolve records, then the 4 records of the brute-forced host www.ostorlab.co and its domain name.
-    assert len(agent_mock) == 7
+    assert len(agent_mock) == 6
     assert agent_mock[0].selector == "v3.asset.domain_name.dns_record"
-    assert [m.data["name"] for m in agent_mock[:2]] == ["ostorlab.co", "ostorlab.co"]
-    assert [m.data["name"] for m in agent_mock[2:]] == ["www.ostorlab.co"] * 5
+    assert agent_mock[0].data["name"] == "ostorlab.co"
+    assert [m.data["name"] for m in agent_mock[1:]] == ["www.ostorlab.co"] * 5
     assert [m.selector for m in agent_mock].count("v3.asset.domain_name") == 1
 
 
@@ -1451,6 +1450,41 @@ def testAgentDnsx_whenMaxSubdomainsIsOne_emitsOnlyOneBruteForcedHost(
         ("v3.asset.domain_name", "a.ostorlab.co"),
         ("v3.asset.domain_name.dns_record", "a.ostorlab.co"),
         ("v3.asset.domain_name.dns_record", "a.ostorlab.co"),
+    ]
+
+
+def testAgentDnsx_whenDomainHasMoreRecordsThanMaxSubdomains_emitsExactlyMaxSubdomainsRecords(
+    scan_message: message.Message,
+    build_max_subdomains_agent: Callable[[int], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+) -> None:
+    """The queried domain has an A and an AAAA record and the cap of one keeps a single record."""
+    fp.register(
+        _host_resolve_command(fp),
+        stdout=json.dumps(
+            {
+                "host": "ostorlab.co",
+                "a": ["1.1.1.1"],
+                "aaaa": ["2606:4700:4700::1111"],
+            }
+        ),
+    )
+    fp.register(
+        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
+        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        stdout="",
+    )
+    register_tls_rpt_lookup()
+    agent = build_max_subdomains_agent(1)
+    agent.start()
+
+    agent.process(scan_message)
+
+    assert [m.selector for m in agent_mock if m.selector.endswith("dns_record")] == [
+        "v3.asset.domain_name.dns_record"
     ]
 
 
