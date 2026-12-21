@@ -465,25 +465,11 @@ def testAgentDnsx_whenIPLookupFails_logsExitCodeAndStderr(
     dnsx_ip_agent: dnsx_agent.DnsxAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
-    fp: pytest_subprocess.FakeProcess,
+    register_ptr_lookup: Callable[..., None],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A failed PTR lookup logs dnsx's exit code and error, the same as the domain lookups."""
-    fp.register(
-        [
-            "dnsx",
-            "-silent",
-            "-ptr",
-            "-resp",
-            "-json",
-            "-r",
-            dnsx_agent._DNSX_RESOLVERS,
-            "-l",
-            fp.any(max=1),
-        ],
-        returncode=2,
-        stderr="could not read resolvers",
-    )
+    register_ptr_lookup(returncode=2, stderr="could not read resolvers")
     dnsx_ip_agent.start()
 
     with caplog.at_level(logging.WARNING):
