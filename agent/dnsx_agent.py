@@ -127,7 +127,10 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
             domain_addresses = _a_addresses(results or [])
-            if self._is_wildcard_zone(domain, domain_addresses) is True:
+            if (
+                len(domain_addresses) > 0
+                and self._is_wildcard_zone(domain, domain_addresses) is True
+            ):
                 logger.info(
                     "skipping brute force, any subdomain of %s resolves to its address",
                     domain,

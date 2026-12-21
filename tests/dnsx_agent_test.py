@@ -1133,7 +1133,7 @@ def testAgentDnsx_whenWordlistConfigured_onlyBruteForceCommandCarriesWildcardOpt
     assert fp.call_count(brute_force_command) == 1
     assert len(wildcard_calls) == 1
     assert "-w" in wildcard_calls[0]
-    assert len(fp.calls) == 4
+    assert len(fp.calls) == 3
 
 
 def testAgentDnsx_whenNoWordlist_runsNoCommandWithWildcardOption(
@@ -1889,7 +1889,7 @@ def testAgentDnsx_whenDiscoveryOutputIsBlank_runsNoHostResolveAndWarns(
     with caplog.at_level(logging.WARNING):
         dnsx_record_wordlist_agent.process(scan_message)
 
-    assert len(fp.calls) == 4
+    assert len(fp.calls) == 3
     assert len(agent_mock) == 0
     assert "no host discovered for domain ostorlab.co" in caplog.text
 

@@ -15,6 +15,17 @@ _BRUTE_FORCE_COMMAND = (
     f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
     "-w agent/wordlists/100_list.txt -wd ostorlab.co"
 )
+_WILDCARD_PROBE_COMMAND = [
+    "dnsx",
+    "-silent",
+    "-a",
+    "-resp",
+    "-json",
+    "-r",
+    dnsx_agent._DNSX_RESOLVERS,
+    "-l",
+    pytest_subprocess.FakeProcess.any(max=1),
+]
 
 
 def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
@@ -144,7 +155,9 @@ def testAgentDnsx_whenWildcardProbeFails_runsBruteForce(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A failed probe proves nothing, so the brute force still runs with its own wildcard filter."""
-    register_domain_resolve()
+    register_domain_resolve(
+        '{"host":"ostorlab.co","a":["216.150.1.1"],"status_code":"NOERROR"}'
+    )
     register_tls_rpt_lookup()
     register_wildcard_probe(returncode=1, stderr="resolver error")
     fp.register(_BRUTE_FORCE_COMMAND, stdout="")
@@ -186,4 +199,5 @@ def testAgentDnsx_whenDomainHasNoAddressAndRandomSubdomainResolves_runsBruteForc
 
     dnsx_record_wordlist_agent.process(scan_message)
 
+    assert fp.call_count(_WILDCARD_PROBE_COMMAND) == 0
     assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1
