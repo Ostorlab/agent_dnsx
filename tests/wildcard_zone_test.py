@@ -118,17 +118,20 @@ def testAgentDnsx_whenRandomSubdomainDoesNotResolve_runsBruteForce(
     fp: pytest_subprocess.FakeProcess,
     register_tls_rpt_lookup: Callable[..., None],
     register_domain_resolve: Callable[..., None],
-    register_wildcard_probe: Callable[..., None],
+    register_wildcard_probe: Callable[..., list[str | pytest_subprocess.utils.Any]],
 ) -> None:
     """A zone that does not answer for a random name is brute forced."""
-    register_domain_resolve()
+    register_domain_resolve(
+        '{"host":"ostorlab.co","a":["216.150.1.1"],"status_code":"NOERROR"}'
+    )
     register_tls_rpt_lookup()
-    register_wildcard_probe()
+    wildcard_probe_command = register_wildcard_probe()
     fp.register(_BRUTE_FORCE_COMMAND, stdout="")
     dnsx_record_wordlist_agent.start()
 
     dnsx_record_wordlist_agent.process(scan_message)
 
+    assert fp.call_count(wildcard_probe_command) == 1
     assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1
 
 
