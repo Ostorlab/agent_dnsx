@@ -473,6 +473,42 @@ def testAgentDnsx_whenIPLookupFails_emitsNothing(
     assert len(agent_mock) == 0
 
 
+def testAgentDnsx_whenIPLookupFails_logsExitCodeAndStderr(
+    ip_v4_message: message.Message,
+    dnsx_ip_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed PTR lookup logs dnsx's exit code and error, the same as the domain lookups."""
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-ptr",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        returncode=2,
+        stderr="could not read resolvers",
+    )
+    dnsx_ip_agent.start()
+
+    with caplog.at_level(logging.WARNING):
+        dnsx_ip_agent.process(ip_v4_message)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        "8.8.8.8" in text and "exit 2" in text and "could not read resolvers" in text
+        for text in messages
+    )
+
+
 def testAgentDnsx_whenSameIPProcessedTwice_processesItOnlyOnce(
     ip_v4_message, dnsx_ip_agent, agent_mock, agent_persist_mock, fp
 ):
