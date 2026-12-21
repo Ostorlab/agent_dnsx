@@ -503,7 +503,7 @@ def testAgentDnsx_whenIPLookupFails_logsExitCodeAndStderr(
 
     messages = [r.getMessage() for r in caplog.records]
     assert any(
-        "8.8.8.8" in text and "exit 2" in text and "could not read resolvers" in text
+        "failed for 8.8.8.8 (exit 2)" in text and "could not read resolvers" in text
         for text in messages
     )
 
