@@ -14,17 +14,6 @@ _BRUTE_FORCE_COMMAND = (
     f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
     "-w agent/wordlists/100_list.txt -wd ostorlab.co"
 )
-_WILDCARD_PROBE_COMMAND = [
-    "dnsx",
-    "-silent",
-    "-a",
-    "-resp",
-    "-json",
-    "-r",
-    dnsx_agent._DNSX_RESOLVERS,
-    "-l",
-    pytest_subprocess.FakeProcess.any(max=1),
-]
 
 
 def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
@@ -178,12 +167,12 @@ def testAgentDnsx_whenDomainHasNoAddressAndRandomSubdomainResolves_runsBruteForc
     fp: pytest_subprocess.FakeProcess,
     register_tls_rpt_lookup: Callable[..., None],
     register_domain_resolve: Callable[..., None],
-    register_wildcard_probe: Callable[..., None],
+    register_wildcard_probe: Callable[..., list[str | pytest_subprocess.utils.Any]],
 ) -> None:
     """Without an address on the domain there is nothing to compare the probe to, so the brute force runs."""
     register_domain_resolve()
     register_tls_rpt_lookup()
-    register_wildcard_probe(
+    wildcard_probe_command = register_wildcard_probe(
         stdout='{"host":"0123456789abcdef0123456789abcdef.ostorlab.co",'
         '"a":["10.10.10.10"],"status_code":"NOERROR"}\n'
     )
@@ -192,5 +181,5 @@ def testAgentDnsx_whenDomainHasNoAddressAndRandomSubdomainResolves_runsBruteForc
 
     dnsx_record_wordlist_agent.process(scan_message)
 
-    assert fp.call_count(_WILDCARD_PROBE_COMMAND) == 0
+    assert fp.call_count(wildcard_probe_command) == 0
     assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1

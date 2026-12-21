@@ -362,25 +362,27 @@ def register_wildcard_probe(fp: pytest_subprocess.FakeProcess):
         stderr: str = "",
         callback: Callable[..., None] | None = None,
         occurrences: int = 1,
-    ) -> None:
+    ) -> list[str | pytest_subprocess.utils.Any]:
+        command = [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ]
         fp.register(
-            [
-                "dnsx",
-                "-silent",
-                "-a",
-                "-resp",
-                "-json",
-                "-r",
-                dnsx_agent._DNSX_RESOLVERS,
-                "-l",
-                fp.any(max=1),
-            ],
+            command,
             stdout=stdout,
             returncode=returncode,
             stderr=stderr,
             callback=callback,
             occurrences=occurrences,
         )
+        return command
 
     return _register
 
