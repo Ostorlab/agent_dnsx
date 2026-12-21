@@ -158,7 +158,7 @@ def dnsx_ip_agent_reporting_missing_ptr(
 def register_ptr_lookup(fp: pytest_subprocess.FakeProcess):
     """Register the reverse PTR lookup the agent runs for an IP asset."""
 
-    def _register(stdout: str = "", returncode: int = 0) -> None:
+    def _register(stdout: str = "", returncode: int = 0, stderr: str = "") -> None:
         fp.register(
             [
                 "dnsx",
@@ -173,6 +173,7 @@ def register_ptr_lookup(fp: pytest_subprocess.FakeProcess):
             ],
             stdout=stdout,
             returncode=returncode,
+            stderr=stderr,
         )
 
     return _register
@@ -302,7 +303,7 @@ def dnsx_wordlist_agent_factory(
 def register_tls_rpt_lookup(fp: pytest_subprocess.FakeProcess):
     """Register the TLS-RPT lookup the agent runs for every in scope domain."""
 
-    def _register(stdout: str = "") -> None:
+    def _register(stdout: str = "", returncode: int = 0, stderr: str = "") -> None:
         fp.register(
             [
                 "dnsx",
@@ -316,6 +317,8 @@ def register_tls_rpt_lookup(fp: pytest_subprocess.FakeProcess):
                 fp.any(max=1),
             ],
             stdout=stdout,
+            returncode=returncode,
+            stderr=stderr,
         )
 
     return _register

@@ -2,6 +2,7 @@
 
 import logging
 import pathlib
+import re
 from collections.abc import Callable
 
 import pytest
@@ -159,7 +160,13 @@ def testAgentDnsx_whenWildcardProbeFails_runsBruteForce(
 
     assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1
     messages = [r.getMessage() for r in caplog.records]
-    assert any("exit 1" in text and "resolver error" in text for text in messages)
+    assert any(
+        re.search(
+            r"failed for [0-9a-f]{32}\.ostorlab\.co \(exit 1\): resolver error", text
+        )
+        is not None
+        for text in messages
+    )
 
 
 def testAgentDnsx_whenDomainHasNoAddressAndRandomSubdomainResolves_runsBruteForce(

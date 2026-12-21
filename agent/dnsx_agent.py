@@ -277,19 +277,8 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         keeps the real hosts that resolve elsewhere.
         """
         probe = f"{uuid.uuid4().hex}.{domain}"
-        with tempfile.NamedTemporaryFile() as probe_file:
-            probe_file.write(probe.encode())
-            probe_file.flush()
-            command = self._prepare_command_wildcard_probe(probe_file.name)
-            logger.debug("running command %s", command)
-            result = subprocess.run(command, capture_output=True, check=False)
-        if result.returncode != 0:
-            logger.warning(
-                "dnsx wildcard probe failed for domain %s (exit %s): %s",
-                domain,
-                result.returncode,
-                result.stderr.decode(errors="replace").strip(),
-            )
+        result = self._run_dnsx_on_input(probe, self._prepare_command_wildcard_probe)
+        if result is None:
             return False
         probe_results = [
             json.loads(line)
@@ -425,19 +414,14 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             )
 
     def _run_dnsx_txt(self, domain: str) -> list[dict[str, Any]] | None:
-        """Run a TXT only dnsx lookup for a domain and returns the results."""
-        with tempfile.NamedTemporaryFile() as input_domain:
-            input_domain.write(domain.encode())
-            input_domain.flush()
-            command = self._prepare_command_txt(input_domain.name)
-            logger.debug("running command %s", command)
-            result = subprocess.run(command, capture_output=True, check=False)
-            if result.returncode == 0 and result.stdout != b"":
-                return [
-                    json.loads(l) for l in result.stdout.decode().split("\n") if l != ""
-                ]
-            else:
-                logger.warning("Empty result file for domain %s", domain)
+        """Run a TXT only dnsx lookup for a domain and returns the results, None if dnsx fails or finds nothing."""
+        result = self._run_dnsx_on_input(domain, self._prepare_command_txt)
+        if result is None:
+            return None
+        if result.stdout == b"":
+            logger.warning("Empty result file for domain %s", domain)
+            return None
+        return [json.loads(l) for l in result.stdout.decode().split("\n") if l != ""]
 
     def _prepare_command_txt(self, domain_file: str) -> list[str]:
         """Prepare a TXT only dnsx command."""
@@ -491,24 +475,30 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             data={"name": ip, "record": PTR_RECORD, "values": []},
         )
 
-    def _run_dnsx_on_ip(
-        self, ip: str, prepare_command: Callable[[str], list[str]]
+    def _run_dnsx_on_input(
+        self, input_name: str, prepare_command: Callable[[str], list[str]]
     ) -> subprocess.CompletedProcess[bytes] | None:
-        """Run a dnsx command on an IP input file and return the result, None if dnsx fails."""
-        with tempfile.NamedTemporaryFile() as input_ip:
-            input_ip.write(ip.encode())
-            input_ip.flush()
-            command = prepare_command(input_ip.name)
+        """Run a dnsx command on an input file holding one name and return the result, None if dnsx fails."""
+        with tempfile.NamedTemporaryFile() as input_file:
+            input_file.write(input_name.encode())
+            input_file.flush()
+            command = prepare_command(input_file.name)
             logger.debug("running command %s", command)
             result = subprocess.run(command, capture_output=True, check=False)
         if result.returncode != 0:
-            logger.warning("dnsx command %s failed for IP %s", command, ip)
+            logger.warning(
+                "dnsx command %s failed for %s (exit %s): %s",
+                command,
+                input_name,
+                result.returncode,
+                result.stderr.decode(errors="replace").strip(),
+            )
             return None
         return result
 
     def _run_dnsx_ptr(self, ip: str) -> list[dict[str, Any]] | None:
         """Run dnsx reverse PTR lookup for an IP and returns the results, None if dnsx fails."""
-        result = self._run_dnsx_on_ip(ip, self._prepare_command_ptr)
+        result = self._run_dnsx_on_input(ip, self._prepare_command_ptr)
         if result is None:
             return None
         if result.stdout == b"":
@@ -520,7 +510,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         dnsx JSON output omits hosts without a PTR record, the same as hosts it failed to resolve.
         """
-        result = self._run_dnsx_on_ip(ip, self._prepare_command_ptr_nxdomain)
+        result = self._run_dnsx_on_input(ip, self._prepare_command_ptr_nxdomain)
         if result is None:
             return False
         return f"{ip} [{NXDOMAIN_STATUS}]" in result.stdout.decode().splitlines()

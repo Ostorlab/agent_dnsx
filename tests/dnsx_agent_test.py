@@ -460,6 +460,28 @@ def testAgentDnsx_whenIPLookupFails_emitsNothing(
     assert len(agent_mock) == 0
 
 
+def testAgentDnsx_whenIPLookupFails_logsExitCodeAndStderr(
+    ip_v4_message: message.Message,
+    dnsx_ip_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_ptr_lookup: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed PTR lookup logs dnsx's exit code and error, the same as the domain lookups."""
+    register_ptr_lookup(returncode=2, stderr="could not read resolvers")
+    dnsx_ip_agent.start()
+
+    with caplog.at_level(logging.WARNING):
+        dnsx_ip_agent.process(ip_v4_message)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        "failed for 8.8.8.8 (exit 2)" in text and "could not read resolvers" in text
+        for text in messages
+    )
+
+
 def testAgentDnsx_whenSameIPProcessedTwice_processesItOnlyOnce(
     ip_v4_message, dnsx_ip_agent, agent_mock, agent_persist_mock, fp
 ):
@@ -700,6 +722,31 @@ def testAgentDnsx_whenDomainHasTlsRptRecord_emitsItAgainstTheDomain(
     assert tls_rpt_messages[0].data["values"] == [
         "v=TLSRPTv1; rua=mailto:tlsrpt@ostorlab.co"
     ]
+
+
+def testAgentDnsx_whenTlsRptLookupFails_logsExitCodeAndStderr(
+    scan_message: message.Message,
+    dnsx_record_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed TLS-RPT lookup reports why it failed and emits no TLS-RPT record."""
+    register_domain_resolve()
+    register_tls_rpt_lookup(returncode=2, stderr="could not read resolvers")
+    dnsx_record_agent.start()
+
+    with caplog.at_level(logging.WARNING):
+        dnsx_record_agent.process(scan_message)
+
+    assert [m for m in agent_mock if m.data.get("record") == "tls_rpt"] == []
+    assert any(
+        "failed for _smtp._tls.ostorlab.co (exit 2): could not read resolvers"
+        in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def testAgentDnsx_whenDomainHasNoTlsRptRecord_emitsNoTlsRptRecord(
