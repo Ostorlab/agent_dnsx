@@ -14,21 +14,9 @@ from agent import dnsx_agent
 
 
 @pytest.fixture(autouse=True)
-def register_wildcard_probe(fp: pytest_subprocess.FakeProcess) -> None:
-    """Register the wildcard probe of a brute force as answering nothing: the zone is not a wildcard."""
-    fp.register(
-        [
-            "dnsx",
-            "-silent",
-            "-a",
-            "-r",
-            dnsx_agent._DNSX_RESOLVERS,
-            "-l",
-            fp.any(max=1),
-        ],
-        stdout="",
-        occurrences=10,
-    )
+def zone_is_not_wildcard(register_wildcard_probe: Callable[..., None]) -> None:
+    """Make the wildcard probe of every brute force in this module answer nothing."""
+    register_wildcard_probe(occurrences=10)
 
 
 def _host_resolve_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
