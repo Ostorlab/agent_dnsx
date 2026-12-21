@@ -387,19 +387,14 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             )
 
     def _run_dnsx_txt(self, domain: str) -> list[dict[str, Any]] | None:
-        """Run a TXT only dnsx lookup for a domain and returns the results."""
-        with tempfile.NamedTemporaryFile() as input_domain:
-            input_domain.write(domain.encode())
-            input_domain.flush()
-            command = self._prepare_command_txt(input_domain.name)
-            logger.debug("running command %s", command)
-            result = subprocess.run(command, capture_output=True, check=False)
-            if result.returncode == 0 and result.stdout != b"":
-                return [
-                    json.loads(l) for l in result.stdout.decode().split("\n") if l != ""
-                ]
-            else:
-                logger.warning("Empty result file for domain %s", domain)
+        """Run a TXT only dnsx lookup for a domain and returns the results, None if dnsx fails or finds nothing."""
+        result = self._run_dnsx_on_input(domain, self._prepare_command_txt)
+        if result is None:
+            return None
+        if result.stdout == b"":
+            logger.warning("Empty result file for domain %s", domain)
+            return None
+        return [json.loads(l) for l in result.stdout.decode().split("\n") if l != ""]
 
     def _prepare_command_txt(self, domain_file: str) -> list[str]:
         """Prepare a TXT only dnsx command."""

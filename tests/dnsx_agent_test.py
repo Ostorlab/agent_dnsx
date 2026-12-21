@@ -738,6 +738,31 @@ def testAgentDnsx_whenDomainHasTlsRptRecord_emitsItAgainstTheDomain(
     ]
 
 
+def testAgentDnsx_whenTlsRptLookupFails_logsExitCodeAndStderr(
+    scan_message: message.Message,
+    dnsx_record_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed TLS-RPT lookup reports why it failed and emits no TLS-RPT record."""
+    register_domain_resolve()
+    register_tls_rpt_lookup(returncode=2, stderr="could not read resolvers")
+    dnsx_record_agent.start()
+
+    with caplog.at_level(logging.WARNING):
+        dnsx_record_agent.process(scan_message)
+
+    assert [m for m in agent_mock if m.data.get("record") == "tls_rpt"] == []
+    assert any(
+        "failed for _smtp._tls.ostorlab.co (exit 2): could not read resolvers"
+        in r.getMessage()
+        for r in caplog.records
+    )
+
+
 def testAgentDnsx_whenDomainHasNoTlsRptRecord_emitsNoTlsRptRecord(
     scan_message: message.Message,
     dnsx_record_agent: dnsx_agent.DnsxAgent,
