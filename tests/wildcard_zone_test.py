@@ -16,49 +16,6 @@ _BRUTE_FORCE_COMMAND = (
 )
 
 
-def _probe_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
-    return [
-        "dnsx",
-        "-silent",
-        "-a",
-        "-r",
-        dnsx_agent._DNSX_RESOLVERS,
-        "-l",
-        fp.any(max=1),
-    ]
-
-
-def _register_domain_lookups(
-    fp: pytest_subprocess.FakeProcess,
-    register_tls_rpt_lookup: Callable[..., None],
-    resolve_stdout: str = "",
-    tls_rpt_stdout: str = "",
-) -> None:
-    fp.register(
-        [
-            "dnsx",
-            "-silent",
-            "-a",
-            "-aaaa",
-            "-cname",
-            "-ns",
-            "-txt",
-            "-ptr",
-            "-mx",
-            "-soa",
-            "-caa",
-            "-resp",
-            "-json",
-            "-r",
-            dnsx_agent._DNSX_RESOLVERS,
-            "-l",
-            fp.any(max=1),
-        ],
-        stdout=resolve_stdout,
-    )
-    register_tls_rpt_lookup(tls_rpt_stdout)
-
-
 def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
     scan_message: message.Message,
     dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
@@ -66,6 +23,8 @@ def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
     register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    register_wildcard_probe: Callable[..., None],
 ) -> None:
     """A zone answering for any name is not brute forced: every word of the list would resolve."""
     probed_hosts: list[str] = []
@@ -73,15 +32,14 @@ def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
     def _record_probe(process: pytest_subprocess.fake_popen.FakePopen) -> None:
         probed_hosts.append(pathlib.Path(str(process.args[-1])).read_text())
 
-    _register_domain_lookups(
-        fp,
-        register_tls_rpt_lookup,
-        resolve_stdout='{"host":"ostorlab.co","a":["216.150.1.1"],"status_code":"NOERROR"}',
-        tls_rpt_stdout='{"host":"_smtp._tls.ostorlab.co",'
-        '"txt":["v=TLSRPTv1; rua=mailto:tlsrpt@ostorlab.co"],"status_code":"NOERROR"}',
+    register_domain_resolve(
+        '{"host":"ostorlab.co","a":["216.150.1.1"],"status_code":"NOERROR"}'
     )
-    fp.register(
-        _probe_command(fp),
+    register_tls_rpt_lookup(
+        '{"host":"_smtp._tls.ostorlab.co",'
+        '"txt":["v=TLSRPTv1; rua=mailto:tlsrpt@ostorlab.co"],"status_code":"NOERROR"}'
+    )
+    register_wildcard_probe(
         stdout="0123456789abcdef0123456789abcdef.ostorlab.co\n",
         callback=_record_probe,
     )
@@ -109,10 +67,13 @@ def testAgentDnsx_whenRandomSubdomainDoesNotResolve_runsBruteForce(
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
     register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    register_wildcard_probe: Callable[..., None],
 ) -> None:
     """A zone that does not answer for a random name is brute forced."""
-    _register_domain_lookups(fp, register_tls_rpt_lookup)
-    fp.register(_probe_command(fp), stdout="")
+    register_domain_resolve()
+    register_tls_rpt_lookup()
+    register_wildcard_probe()
     fp.register(_BRUTE_FORCE_COMMAND, stdout="")
     dnsx_record_wordlist_agent.start()
 
@@ -128,11 +89,14 @@ def testAgentDnsx_whenWildcardProbeFails_runsBruteForce(
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
     register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    register_wildcard_probe: Callable[..., None],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A failed probe proves nothing, so the brute force still runs with its own wildcard filter."""
-    _register_domain_lookups(fp, register_tls_rpt_lookup)
-    fp.register(_probe_command(fp), returncode=1, stderr="resolver error")
+    register_domain_resolve()
+    register_tls_rpt_lookup()
+    register_wildcard_probe(returncode=1, stderr="resolver error")
     fp.register(_BRUTE_FORCE_COMMAND, stdout="")
     dnsx_record_wordlist_agent.start()
 
