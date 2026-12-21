@@ -13,6 +13,25 @@ from ostorlab.testing import agent as agent_testing
 from agent import dnsx_agent
 
 
+@pytest.fixture(autouse=True)
+def register_wildcard_probe(fp: pytest_subprocess.FakeProcess) -> None:
+    """Register the wildcard probe of a brute force as answering nothing: the zone is not a wildcard."""
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        stdout="",
+        occurrences=10,
+    )
+
+
 def _host_resolve_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
     """The dnsx command resolving a file of hosts."""
     return [
@@ -1080,7 +1099,7 @@ def testAgentDnsx_whenWordlistConfigured_onlyBruteForceCommandCarriesWildcardOpt
     assert fp.call_count(brute_force_command) == 1
     assert len(wildcard_calls) == 1
     assert "-w" in wildcard_calls[0]
-    assert len(fp.calls) == 3
+    assert len(fp.calls) == 4
 
 
 def testAgentDnsx_whenNoWordlist_runsNoCommandWithWildcardOption(
@@ -1836,7 +1855,7 @@ def testAgentDnsx_whenDiscoveryOutputIsBlank_runsNoHostResolveAndWarns(
     with caplog.at_level(logging.WARNING):
         dnsx_record_wordlist_agent.process(scan_message)
 
-    assert len(fp.calls) == 3
+    assert len(fp.calls) == 4
     assert len(agent_mock) == 0
     assert "no host discovered for domain ostorlab.co" in caplog.text
 

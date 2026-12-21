@@ -7,6 +7,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -115,6 +116,11 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self._emit_tls_rpt(domain)
 
         if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
+            if self._is_wildcard_zone(domain) is True:
+                logger.info(
+                    "skipping brute force, %s resolves for any subdomain", domain
+                )
+                return
             hosts = self._cap_discovered_hosts(
                 domain, self._run_dnsx_discover(domain, wordlist)
             )
@@ -248,6 +254,38 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             return
         self.set_add(b"agent_dnsx_asset", host)
         self.emit(selector="v3.asset.domain_name", data={"name": host})
+
+    def _is_wildcard_zone(self, domain: str) -> bool:
+        """Check if a random subdomain of the domain resolves, which means every name under it does."""
+        probe = f"{uuid.uuid4().hex}.{domain}"
+        with tempfile.NamedTemporaryFile() as probe_file:
+            probe_file.write(probe.encode())
+            probe_file.flush()
+            command = self._prepare_command_wildcard_probe(probe_file.name)
+            logger.debug("running command %s", command)
+            result = subprocess.run(command, capture_output=True, check=False)
+        if result.returncode != 0:
+            logger.warning(
+                "dnsx wildcard probe failed for domain %s (exit %s): %s",
+                domain,
+                result.returncode,
+                result.stderr.decode(errors="replace").strip(),
+            )
+            return False
+        return result.stdout.strip() != b""
+
+    def _prepare_command_wildcard_probe(self, probe_file: str) -> list[str]:
+        """Prepare the dnsx command that prints the probe host when it has an address."""
+        return [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-r",
+            _DNSX_RESOLVERS,
+            "-l",
+            probe_file,
+        ]
 
     def _run_dnsx_discover(self, domain: str, wordlist: str) -> list[str]:
         """Run the dnsx brute force and returns the discovered hostnames.
