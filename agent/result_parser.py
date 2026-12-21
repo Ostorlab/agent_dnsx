@@ -6,6 +6,8 @@ import typing
 
 RECORDS = ["a", "aaaa", "cname", "ns", "txt", "ptr", "mx", "caa"]
 SOA_RECORD = "soa"
+MX_RECORD = "mx"
+ROOT_LABEL = "."
 # dnsx returns SOA entries as objects and omits zero values, so each field is paired
 # with what an absent key stands for.
 SOA_FIELDS = {
@@ -64,6 +66,8 @@ def parse_results(
         for key in RECORDS:
             value = result.get(key)
             if value is not None:
+                if key == MX_RECORD:
+                    value = [ROOT_LABEL if target == "" else target for target in value]
                 yield Record(record=key, value=value, host=result.get("host"))
         soa_entries = result.get(SOA_RECORD)
         if soa_entries is not None:

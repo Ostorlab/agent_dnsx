@@ -648,6 +648,92 @@ def testAgentDnsx_whenDomainHasCaaRecord_emitsCaaRecord(
     ]
 
 
+def testAgentDnsx_whenDomainHasNullMx_emitsMxRecordWithRootLabel(
+    scan_message: message.Message,
+    dnsx_record_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup,
+):
+    """A null MX (RFC 7505) reaches dnsx as an empty string and is emitted as the root label."""
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-ns",
+            "-txt",
+            "-ptr",
+            "-mx",
+            "-soa",
+            "-caa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        stdout='{"host":"github.com","mx":[""],"status_code":"NOERROR"}',
+    )
+
+    register_tls_rpt_lookup()
+
+    dnsx_record_agent.start()
+    dnsx_record_agent.process(scan_message)
+
+    mx_messages = [m for m in agent_mock if m.data.get("record") == "mx"]
+    assert len(mx_messages) == 1
+    assert mx_messages[0].selector == "v3.asset.domain_name.dns_record"
+    assert mx_messages[0].data["values"] == ["."]
+
+
+def testAgentDnsx_whenDomainHasMx_emitsMxRecordUnchanged(
+    scan_message: message.Message,
+    dnsx_record_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup,
+):
+    """A regular MX hostname is emitted exactly as dnsx returned it."""
+    fp.register(
+        [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-ns",
+            "-txt",
+            "-ptr",
+            "-mx",
+            "-soa",
+            "-caa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ],
+        stdout='{"host":"github.com","mx":["smtp.google.com"],"status_code":"NOERROR"}',
+    )
+
+    register_tls_rpt_lookup()
+
+    dnsx_record_agent.start()
+    dnsx_record_agent.process(scan_message)
+
+    mx_messages = [m for m in agent_mock if m.data.get("record") == "mx"]
+    assert len(mx_messages) == 1
+    assert mx_messages[0].selector == "v3.asset.domain_name.dns_record"
+    assert mx_messages[0].data["values"] == ["smtp.google.com"]
+
+
 def testAgentDnsx_whenDomainHasTlsRptRecord_emitsItAgainstTheDomain(
     scan_message: message.Message,
     dnsx_record_agent: dnsx_agent.DnsxAgent,
