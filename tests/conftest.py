@@ -322,6 +322,72 @@ def register_tls_rpt_lookup(fp: pytest_subprocess.FakeProcess):
 
 
 @pytest.fixture
+def register_domain_resolve(fp: pytest_subprocess.FakeProcess):
+    """Register the record lookup the agent runs on a file of hosts."""
+
+    def _register(stdout: str = "") -> None:
+        fp.register(
+            [
+                "dnsx",
+                "-silent",
+                "-a",
+                "-aaaa",
+                "-cname",
+                "-ns",
+                "-txt",
+                "-ptr",
+                "-mx",
+                "-soa",
+                "-caa",
+                "-resp",
+                "-json",
+                "-r",
+                dnsx_agent._DNSX_RESOLVERS,
+                "-l",
+                fp.any(max=1),
+            ],
+            stdout=stdout,
+        )
+
+    return _register
+
+
+@pytest.fixture
+def register_wildcard_probe(fp: pytest_subprocess.FakeProcess):
+    """Register the random name probe the agent runs before a brute force."""
+
+    def _register(
+        stdout: str = "",
+        returncode: int = 0,
+        stderr: str = "",
+        callback: Callable[..., None] | None = None,
+        occurrences: int = 1,
+    ) -> list[str | pytest_subprocess.utils.Any]:
+        command = [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            "-l",
+            fp.any(max=1),
+        ]
+        fp.register(
+            command,
+            stdout=stdout,
+            returncode=returncode,
+            stderr=stderr,
+            callback=callback,
+            occurrences=occurrences,
+        )
+        return command
+
+    return _register
+
+
+@pytest.fixture
 def build_max_subdomains_agent(
     agent_mock: list[message.Message],
 ) -> Callable[[int], dnsx_agent.DnsxAgent]:

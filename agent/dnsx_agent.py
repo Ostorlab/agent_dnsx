@@ -7,6 +7,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 OUTPUT_SUFFIX = ".json"
 IP_SELECTOR_PREFIX = "v3.asset.ip"
 PTR_RECORD = "ptr"
+A_RECORD = "a"
 NXDOMAIN_STATUS = "NXDOMAIN"
 TXT_RECORD = "txt"
 # TLS-RPT is published as a TXT record at this prefix, see RFC 8460.
@@ -54,6 +56,15 @@ def _has_ptr_value(results: list[dict[str, Any]]) -> bool:
         if record.record == PTR_RECORD and len(record.value) > 0:
             return True
     return False
+
+
+def _a_addresses(results: list[dict[str, Any]]) -> set[str]:
+    """Collect the A addresses of dnsx results, run on a single host."""
+    addresses: set[str] = set()
+    for record in result_parser.parse_results(results):
+        if record.record == A_RECORD:
+            addresses.update(record.value)
+    return addresses
 
 
 def _is_usable_wordlist(wordlist: str) -> bool:
@@ -115,6 +126,16 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self._emit_tls_rpt(domain)
 
         if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
+            domain_addresses = _a_addresses(results or [])
+            if (
+                len(domain_addresses) > 0
+                and self._is_wildcard_zone(domain, domain_addresses) is True
+            ):
+                logger.info(
+                    "skipping brute force, any subdomain of %s resolves to its address",
+                    domain,
+                )
+                return
             hosts = self._cap_discovered_hosts(
                 domain, self._run_dnsx_discover(domain, wordlist)
             )
@@ -248,6 +269,49 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             return
         self.set_add(b"agent_dnsx_asset", host)
         self.emit(selector="v3.asset.domain_name", data={"name": host})
+
+    def _is_wildcard_zone(self, domain: str, domain_addresses: set[str]) -> bool:
+        """Check if a random subdomain of the domain resolves to the A addresses of the domain itself.
+
+        A wildcard answering another address is not enough: the `-wd` filter of the brute force still
+        keeps the real hosts that resolve elsewhere.
+        """
+        probe = f"{uuid.uuid4().hex}.{domain}"
+        with tempfile.NamedTemporaryFile() as probe_file:
+            probe_file.write(probe.encode())
+            probe_file.flush()
+            command = self._prepare_command_wildcard_probe(probe_file.name)
+            logger.debug("running command %s", command)
+            result = subprocess.run(command, capture_output=True, check=False)
+        if result.returncode != 0:
+            logger.warning(
+                "dnsx wildcard probe failed for domain %s (exit %s): %s",
+                domain,
+                result.returncode,
+                result.stderr.decode(errors="replace").strip(),
+            )
+            return False
+        probe_results = [
+            json.loads(line)
+            for line in result.stdout.decode().splitlines()
+            if line != ""
+        ]
+        probe_addresses = _a_addresses(probe_results)
+        return len(probe_addresses) > 0 and probe_addresses == domain_addresses
+
+    def _prepare_command_wildcard_probe(self, probe_file: str) -> list[str]:
+        """Prepare the dnsx command that prints the A answer of the probe host, the record the brute force queries."""
+        return [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-resp",
+            "-json",
+            "-r",
+            _DNSX_RESOLVERS,
+            "-l",
+            probe_file,
+        ]
 
     def _run_dnsx_discover(self, domain: str, wordlist: str) -> list[str]:
         """Run the dnsx brute force and returns the discovered hostnames.

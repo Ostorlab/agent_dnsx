@@ -13,6 +13,12 @@ from ostorlab.testing import agent as agent_testing
 from agent import dnsx_agent
 
 
+@pytest.fixture(autouse=True)
+def zone_is_not_wildcard(register_wildcard_probe: Callable[..., None]) -> None:
+    """Make the wildcard probe of every brute force in this module answer nothing."""
+    register_wildcard_probe(occurrences=10)
+
+
 def _host_resolve_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
     """The dnsx command resolving a file of hosts."""
     return [
