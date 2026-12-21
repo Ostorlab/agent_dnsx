@@ -21,7 +21,6 @@ def _probe_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
         "dnsx",
         "-silent",
         "-a",
-        "-aaaa",
         "-r",
         dnsx_agent._DNSX_RESOLVERS,
         "-l",
