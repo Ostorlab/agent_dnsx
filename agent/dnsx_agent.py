@@ -275,12 +275,11 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         return result.stdout.strip() != b""
 
     def _prepare_command_wildcard_probe(self, probe_file: str) -> list[str]:
-        """Prepare the dnsx command that prints the probe host when it has an address."""
+        """Prepare the dnsx command that prints the probe host when it has an A record, like the brute force."""
         return [
             "dnsx",
             "-silent",
             "-a",
-            "-aaaa",
             "-r",
             _DNSX_RESOLVERS,
             "-l",
