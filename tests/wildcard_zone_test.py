@@ -26,7 +26,7 @@ def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
     register_domain_resolve: Callable[..., None],
     register_wildcard_probe: Callable[..., None],
 ) -> None:
-    """A zone answering for any name is not brute forced: every word of the list would resolve."""
+    """A zone answering any name with the address of the domain itself is not brute forced."""
     probed_hosts: list[str] = []
 
     def _record_probe(process: pytest_subprocess.fake_popen.FakePopen) -> None:
@@ -40,7 +40,8 @@ def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
         '"txt":["v=TLSRPTv1; rua=mailto:tlsrpt@ostorlab.co"],"status_code":"NOERROR"}'
     )
     register_wildcard_probe(
-        stdout="0123456789abcdef0123456789abcdef.ostorlab.co\n",
+        stdout='{"host":"0123456789abcdef0123456789abcdef.ostorlab.co",'
+        '"a":["216.150.1.1"],"status_code":"NOERROR"}\n',
         callback=_record_probe,
     )
     fp.register(_BRUTE_FORCE_COMMAND, stdout="www.ostorlab.co")
@@ -58,6 +59,54 @@ def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
     assert len(probed_hosts) == 1
     assert probed_hosts[0].endswith(".ostorlab.co") is True
     assert probed_hosts[0] != "ostorlab.co"
+
+
+def testAgentDnsx_whenRandomSubdomainResolvesToOtherAddressThanDomain_runsBruteForce(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    register_wildcard_probe: Callable[..., None],
+) -> None:
+    """A wildcard answering another address than the domain is brute forced, `-wd` keeps the real hosts."""
+    register_domain_resolve(
+        '{"host":"ostorlab.co","a":["216.150.1.1"],"status_code":"NOERROR"}'
+    )
+    register_tls_rpt_lookup()
+    register_wildcard_probe(
+        stdout='{"host":"0123456789abcdef0123456789abcdef.ostorlab.co",'
+        '"a":["10.10.10.10"],"status_code":"NOERROR"}\n'
+    )
+    fp.register(_BRUTE_FORCE_COMMAND, stdout="admin.ostorlab.co")
+    register_domain_resolve(
+        '{"host":"admin.ostorlab.co","a":["164.90.232.184"],"status_code":"NOERROR"}'
+    )
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1
+    assert [
+        (
+            m.selector,
+            m.data["name"],
+            m.data.get("record"),
+            tuple(m.data.get("values", ())),
+        )
+        for m in agent_mock
+    ] == [
+        ("v3.asset.domain_name.dns_record", "ostorlab.co", "a", ("216.150.1.1",)),
+        ("v3.asset.domain_name", "admin.ostorlab.co", None, ()),
+        (
+            "v3.asset.domain_name.dns_record",
+            "admin.ostorlab.co",
+            "a",
+            ("164.90.232.184",),
+        ),
+    ]
 
 
 def testAgentDnsx_whenRandomSubdomainDoesNotResolve_runsBruteForce(

@@ -368,6 +368,8 @@ def register_wildcard_probe(fp: pytest_subprocess.FakeProcess):
                 "dnsx",
                 "-silent",
                 "-a",
+                "-resp",
+                "-json",
                 "-r",
                 dnsx_agent._DNSX_RESOLVERS,
                 "-l",
