@@ -119,3 +119,47 @@ def testParseResults_whenResultHasNoHost_setsHostToNone():
 
     assert records == [result_parser.Record(record="a", value=["1.1.1.1"])]
     assert records[0].host is None
+
+
+def testParseResults_whenMxIsNullMx_yieldsRootLabel():
+    """RFC 7505 null MX: dnsx trims the trailing dot of the root label to an empty string."""
+    results = [{"host": "arcticcases.com", "mx": [""]}]
+
+    records = list(result_parser.parse_results(results))
+
+    assert records == [
+        result_parser.Record(record="mx", value=["."], host="arcticcases.com")
+    ]
+
+
+def testParseResults_whenMxHasHostnames_yieldsValuesUnchanged():
+    results = [
+        {"host": "pigment.is", "mx": ["smtp.google.com", "alt1.aspmx.l.google.com"]}
+    ]
+
+    records = list(result_parser.parse_results(results))
+
+    assert records[0].value == ["smtp.google.com", "alt1.aspmx.l.google.com"]
+
+
+def testParseResults_whenMxIsNullMx_keepsOtherRecordsUnchanged():
+    results = [
+        {
+            "host": "arcticcases.com",
+            "a": ["192.0.2.1"],
+            "ns": ["ns1.example.com"],
+            "txt": ["v=spf1 -all"],
+            "mx": [""],
+        }
+    ]
+
+    records = {
+        record.record: record.value for record in result_parser.parse_results(results)
+    }
+
+    assert records == {
+        "a": ["192.0.2.1"],
+        "ns": ["ns1.example.com"],
+        "txt": ["v=spf1 -all"],
+        "mx": ["."],
+    }
