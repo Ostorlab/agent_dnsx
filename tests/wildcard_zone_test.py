@@ -1,8 +1,10 @@
 """Unittests for the wildcard zone check that guards the brute force."""
 
+import logging
 import pathlib
 from collections.abc import Callable
 
+import pytest
 import pytest_subprocess
 from ostorlab.agent.message import message
 
@@ -28,7 +30,10 @@ def _probe_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
 
 
 def _register_domain_lookups(
-    fp: pytest_subprocess.FakeProcess, register_tls_rpt_lookup: Callable[..., None]
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    resolve_stdout: str = "",
+    tls_rpt_stdout: str = "",
 ) -> None:
     fp.register(
         [
@@ -50,9 +55,9 @@ def _register_domain_lookups(
             "-l",
             fp.any(max=1),
         ],
-        stdout="",
+        stdout=resolve_stdout,
     )
-    register_tls_rpt_lookup()
+    register_tls_rpt_lookup(tls_rpt_stdout)
 
 
 def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
@@ -69,7 +74,13 @@ def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
     def _record_probe(process: pytest_subprocess.fake_popen.FakePopen) -> None:
         probed_hosts.append(pathlib.Path(str(process.args[-1])).read_text())
 
-    _register_domain_lookups(fp, register_tls_rpt_lookup)
+    _register_domain_lookups(
+        fp,
+        register_tls_rpt_lookup,
+        resolve_stdout='{"host":"ostorlab.co","a":["216.150.1.1"],"status_code":"NOERROR"}',
+        tls_rpt_stdout='{"host":"_smtp._tls.ostorlab.co",'
+        '"txt":["v=TLSRPTv1; rua=mailto:tlsrpt@ostorlab.co"],"status_code":"NOERROR"}',
+    )
     fp.register(
         _probe_command(fp),
         stdout="0123456789abcdef0123456789abcdef.ostorlab.co\n",
@@ -81,7 +92,12 @@ def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
     dnsx_record_wordlist_agent.process(scan_message)
 
     assert fp.call_count(_BRUTE_FORCE_COMMAND) == 0
-    assert len(agent_mock) == 0
+    assert {
+        (m.data["name"], m.data["record"], tuple(m.data["values"])) for m in agent_mock
+    } == {
+        ("ostorlab.co", "a", ("216.150.1.1",)),
+        ("ostorlab.co", "tls_rpt", ("v=TLSRPTv1; rua=mailto:tlsrpt@ostorlab.co",)),
+    }
     assert len(probed_hosts) == 1
     assert probed_hosts[0].endswith(".ostorlab.co") is True
     assert probed_hosts[0] != "ostorlab.co"
@@ -113,6 +129,7 @@ def testAgentDnsx_whenWildcardProbeFails_runsBruteForce(
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
     register_tls_rpt_lookup: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A failed probe proves nothing, so the brute force still runs with its own wildcard filter."""
     _register_domain_lookups(fp, register_tls_rpt_lookup)
@@ -120,6 +137,9 @@ def testAgentDnsx_whenWildcardProbeFails_runsBruteForce(
     fp.register(_BRUTE_FORCE_COMMAND, stdout="")
     dnsx_record_wordlist_agent.start()
 
-    dnsx_record_wordlist_agent.process(scan_message)
+    with caplog.at_level(logging.WARNING):
+        dnsx_record_wordlist_agent.process(scan_message)
 
     assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("exit 1" in text and "resolver error" in text for text in messages)
