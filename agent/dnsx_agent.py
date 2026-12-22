@@ -240,6 +240,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self._emit_tls_rpt(domain)
 
         if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
+            self._brute_force_siblings(domain)
             domain_addresses = _a_addresses(results or [])
             if (
                 len(domain_addresses) > 0
@@ -253,21 +254,8 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             self._brute_force(domain, wordlist)
 
     def _brute_force(self, domain: str, wordlist: str) -> None:
-        """Brute force the subdomains of a domain one wordlist chunk at a time, within `brute_force_timeout` seconds.
-
-        The numbered variants of the hosts found come after the wordlist, as more chunks.
-        The hosts of each chunk are resolved and emitted as soon as it ends, so a brute force cut by the budget
-        keeps the hosts of the chunks done before. No chunk starts once the budget is spent or once
-        `max_subdomains` subdomains are found.
-        """
-        deadline = (
-            None
-            if self._brute_force_timeout is None
-            else time.monotonic() + self._brute_force_timeout
-        )
-        max_subdomains = self.args.get("max_subdomains")
+        """Brute force the subdomains of a domain with a wordlist, then with the numbered variants of the hosts found."""
         seen_hosts: set[str] = set()
-        words_tried = 0
         with (
             contextlib.closing(
                 _wordlist_chunks(wordlist, _BRUTE_FORCE_CHUNK_WORDS)
@@ -276,41 +264,80 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                 _numbered_variant_chunks(domain, seen_hosts)
             ) as variant_chunks,
         ):
-            for chunk, chunk_words in itertools.chain(wordlist_chunks, variant_chunks):
-                if (
-                    max_subdomains is not None
-                    and _subdomain_count(domain, seen_hosts) >= max_subdomains
-                ):
-                    logger.info(
-                        "stopping brute force of %s, %d subdomains found",
-                        domain,
-                        max_subdomains,
-                    )
-                    break
-                remaining = None if deadline is None else deadline - time.monotonic()
-                if remaining is not None and remaining <= 0:
-                    logger.warning(
-                        "stopping brute force of %s, its %s seconds budget is spent",
-                        domain,
-                        self._brute_force_timeout,
-                    )
-                    break
-                discovered = self._run_dnsx_discover(domain, chunk, remaining)
-                if discovered is None:
-                    break
-                words_tried += chunk_words
-                hosts = self._cap_discovered_hosts(domain, discovered, seen_hosts)
-                if len(hosts) > 0:
-                    results = self._run_dnsx_resolve(hosts)
-                    if results is not None:
-                        self._emit_brute_force_results(domain, results)
-                        seen_hosts.update(hosts)
+            words_tried = self._brute_force_chunks(
+                domain, itertools.chain(wordlist_chunks, variant_chunks), seen_hosts
+            )
         logger.info(
             "brute force of %s tried %d words, wordlist %s",
             domain,
             words_tried,
             wordlist,
         )
+
+    def _brute_force_siblings(self, domain: str) -> None:
+        """Try the numbered variants of a host another agent found, `web4.example.com` leads to `web5.example.com`.
+
+        Only when the scan holds the parent domain too: on a shared domain, like the one of a cloud provider, the
+        neighbours of a host belong to other owners.
+        """
+        parent = domain.rstrip(".").lower().partition(".")[2]
+        if (
+            self.set_is_member(b"agent_dnsx_asset", parent) is False
+            or self._is_domain_in_scope(parent) is False
+        ):
+            return
+        seen_hosts = {domain.rstrip(".").lower()}
+        with contextlib.closing(
+            _numbered_variant_chunks(parent, seen_hosts)
+        ) as variant_chunks:
+            self._brute_force_chunks(parent, variant_chunks, seen_hosts)
+
+    def _brute_force_chunks(
+        self, domain: str, chunks: Iterable[tuple[str, int]], seen_hosts: set[str]
+    ) -> int:
+        """Brute force the subdomains of a domain one chunk of words at a time, within `brute_force_timeout` seconds.
+
+        The hosts of each chunk are resolved, emitted and added to `seen_hosts` as soon as it ends, so a brute force
+        cut by the budget keeps the hosts of the chunks done before. No chunk starts once the budget is spent or once
+        `max_subdomains` subdomains are found. Returns the number of words tried.
+        """
+        deadline = (
+            None
+            if self._brute_force_timeout is None
+            else time.monotonic() + self._brute_force_timeout
+        )
+        max_subdomains = self.args.get("max_subdomains")
+        words_tried = 0
+        for chunk, chunk_words in chunks:
+            if (
+                max_subdomains is not None
+                and _subdomain_count(domain, seen_hosts) >= max_subdomains
+            ):
+                logger.info(
+                    "stopping brute force of %s, %d subdomains found",
+                    domain,
+                    max_subdomains,
+                )
+                break
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                logger.warning(
+                    "stopping brute force of %s, its %s seconds budget is spent",
+                    domain,
+                    self._brute_force_timeout,
+                )
+                break
+            discovered = self._run_dnsx_discover(domain, chunk, remaining)
+            if discovered is None:
+                break
+            words_tried += chunk_words
+            hosts = self._cap_discovered_hosts(domain, discovered, seen_hosts)
+            if len(hosts) > 0:
+                results = self._run_dnsx_resolve(hosts)
+                if results is not None:
+                    self._emit_brute_force_results(domain, results)
+                    seen_hosts.update(hosts)
+        return words_tried
 
     def _cap_discovered_hosts(
         self, domain: str, hosts: list[str], seen_hosts: set[str]

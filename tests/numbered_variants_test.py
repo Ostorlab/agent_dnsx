@@ -187,3 +187,58 @@ def testAgentDnsx_whenBudgetSpentByTheWordlist_triesNoVariant(
 
     assert _emitted_hosts(agent_mock) == {"ns1.ostorlab.co"}
     assert len(brute_forced) == 1
+
+
+def _domain_message(name: str) -> message.Message:
+    return message.Message.from_data("v3.asset.domain_name", data={"name": name})
+
+
+def testAgentDnsx_whenAnotherAgentReportsANumberedHost_emitsTheOtherNumbersThatResolve(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    """No wordlist holds `fra-app-3`: another agent finds it, and it leads to `fra-app-12`."""
+    _fake_dnsx(fp, {"fra-app-3.ostorlab.co", "fra-app-12.ostorlab.co"})
+    agent = build_brute_force_agent(1800)
+    agent.process(scan_message)
+    assert _emitted_hosts(agent_mock) == set()
+
+    agent.process(_domain_message("fra-app-3.ostorlab.co"))
+
+    assert _emitted_hosts(agent_mock) == {"fra-app-12.ostorlab.co"}
+
+
+def testAgentDnsx_whenParentOfTheReportedHostIsNotInTheScan_triesNoVariant(
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    """The neighbours of a host on a shared domain belong to other owners."""
+    brute_forced = _fake_dnsx(fp, {"vm-3.hosting.example", "vm-4.hosting.example"})
+    agent = build_brute_force_agent(1800)
+
+    agent.process(_domain_message("vm-3.hosting.example"))
+
+    assert _emitted_hosts(agent_mock) == set()
+    assert len(brute_forced) == 1
+
+
+def testAgentDnsx_whenParentOfTheReportedHostIsOutOfScope_triesNoVariant(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    """The parent was received too, and left out by `scope_domain_regex`."""
+    _fake_dnsx(fp, {"app-3.ostorlab.co", "app-4.ostorlab.co"})
+    agent = build_brute_force_agent(1800, scope_domain_regex=r"^app-3\.ostorlab\.co$")
+    agent.process(scan_message)
+
+    agent.process(_domain_message("app-3.ostorlab.co"))
+
+    assert _emitted_hosts(agent_mock) == set()
