@@ -296,16 +296,23 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                 parent, seen_hosts, frozenset([domain.rstrip(".").lower()])
             )
         ) as variant_chunks:
-            self._brute_force_chunks(parent, variant_chunks, seen_hosts)
+            self._brute_force_chunks(
+                parent, variant_chunks, seen_hosts, skip_reported_hosts=True
+            )
 
     def _brute_force_chunks(
-        self, domain: str, chunks: Iterable[tuple[str, int]], seen_hosts: set[str]
+        self,
+        domain: str,
+        chunks: Iterable[tuple[str, int]],
+        seen_hosts: set[str],
+        skip_reported_hosts: bool = False,
     ) -> int:
         """Brute force the subdomains of a domain one chunk of words at a time, within `brute_force_timeout` seconds.
 
         The hosts of each chunk are resolved, emitted and added to `seen_hosts` as soon as it ends, so a brute force
         cut by the budget keeps the hosts of the chunks done before. No chunk starts once the budget is spent or once
         `max_subdomains` subdomains are found. Returns the number of words tried.
+        With `skip_reported_hosts`, the hosts an earlier brute force of the scan reported are dropped before the cap.
         """
         deadline = (
             None
@@ -342,6 +349,15 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             if discovered is None:
                 break
             words_tried += chunk_words
+            if skip_reported_hosts is True:
+                discovered = [
+                    host
+                    for host in discovered
+                    if self.set_is_member(
+                        b"agent_dnsx_brute_force_host", host.rstrip(".").lower()
+                    )
+                    is False
+                ]
             hosts = self._cap_discovered_hosts(domain, discovered, seen_hosts)
             if len(hosts) > 0:
                 results = self._run_dnsx_resolve(hosts)

@@ -294,3 +294,27 @@ def testAgentDnsx_whenMaxSubdomainsIsOne_emitsOneVariantOfTheReportedHost(
     agent.process(_domain_message("fra-app-3.ostorlab.co"))
 
     assert _emitted_hosts(agent_mock) == {"fra-app-12.ostorlab.co"}
+
+
+def testAgentDnsx_whenASiblingSweepFindsAHostAnEarlierSweepReported_emitsItsRecordsOnce(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    """`fra-app-3` and then `fra-app-03` are reported, the sweeps of both find `fra-app-12`."""
+    _fake_dnsx(fp, {"fra-app-3.ostorlab.co", "fra-app-12.ostorlab.co"})
+    agent = build_brute_force_agent(1800)
+    agent.process(scan_message)
+    agent.process(_domain_message("fra-app-3.ostorlab.co"))
+
+    agent.process(_domain_message("fra-app-03.ostorlab.co"))
+
+    records = [
+        m
+        for m in agent_mock
+        if m.selector == "v3.asset.domain_name.dns_record"
+        and m.data["name"] == "fra-app-12.ostorlab.co"
+    ]
+    assert len(records) == 1
