@@ -1,0 +1,189 @@
+"""Unittests for the numbered variants the brute force tries after the wordlist."""
+
+import json
+import pathlib
+from collections.abc import Callable
+
+import pytest
+import pytest_subprocess
+from ostorlab.agent.message import message
+from pytest_mock import plugin as pytest_mock_plugin
+
+from agent import dnsx_agent
+
+_WORDLIST = "agent/wordlists/100_list.txt"
+
+
+def _fake_dnsx(
+    fp: pytest_subprocess.FakeProcess,
+    zone: set[str],
+    on_brute_force: Callable[[], None] | None = None,
+) -> list[list[str]]:
+    """Answer every dnsx run from a zone of host names, and return the words of each brute force run."""
+    brute_forced: list[list[str]] = []
+
+    def _answer(process: pytest_subprocess.fake_popen.FakePopen) -> None:
+        args = [str(arg) for arg in process.args]
+        if "-wd" not in args:
+            asked = pathlib.Path(args[args.index("-l") + 1]).read_text().split()
+            found = [
+                json.dumps({"host": host, "a": ["192.0.2.1"]})
+                for host in asked
+                if host in zone and "-aaaa" in args
+            ]
+        else:
+            domain = args[args.index("-d") + 1]
+            words = pathlib.Path(args[args.index("-w") + 1]).read_text().split()
+            brute_forced.append(words)
+            found = [f"{word}.{domain}" for word in words if f"{word}.{domain}" in zone]
+            if on_brute_force is not None:
+                on_brute_force()
+        process.stdout.write("\n".join(found).encode())
+        process.stdout.seek(0)
+
+    fp.register(["dnsx", fp.any()], stdout=b"", callback=_answer, occurrences=20)
+    return brute_forced
+
+
+def _emitted_hosts(agent_mock: list[message.Message]) -> set[str]:
+    """The names of the domain name messages the agent emitted."""
+    return {m.data["name"] for m in agent_mock if m.selector == "v3.asset.domain_name"}
+
+
+def testAgentDnsx_whenHostFoundHasANumber_emitsTheOtherNumbersThatResolve(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    """`ns1` is in the wordlist, `ns7` and `ns42` are not."""
+    zone = {"ns1.ostorlab.co", "ns7.ostorlab.co", "ns42.ostorlab.co"}
+    brute_forced = _fake_dnsx(fp, zone)
+    agent = build_brute_force_agent(1800)
+
+    agent.process(scan_message)
+
+    assert _emitted_hosts(agent_mock) == zone
+    assert set(brute_forced[1]) == {f"ns{number}" for number in range(100)}
+
+
+def testAgentDnsx_whenVariantFoundHasAnotherWidth_triesThePaddedNumbersOnce(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    """`ns1` leads to `ns12`, and `ns12` to `ns07`. No name is tried twice."""
+    zone = {"ns1.ostorlab.co", "ns12.ostorlab.co", "ns07.ostorlab.co"}
+    brute_forced = _fake_dnsx(fp, zone)
+    agent = build_brute_force_agent(1800)
+
+    agent.process(scan_message)
+
+    assert _emitted_hosts(agent_mock) == zone
+    assert [len(words) for words in brute_forced] == [100, 100, 10]
+    assert set(brute_forced[2]) == {f"ns0{number}" for number in range(10)}
+
+
+@pytest.mark.parametrize(
+    ("host", "variants"),
+    [
+        ("web4", {"web0", "web99"}),
+        ("web04", {"web4", "web00", "web05", "web99"}),
+        ("srv001", {"srv2", "srv002", "srv099"}),
+        ("srv120", {"srv0", "srv000", "srv99", "srv099"}),
+        ("web4-eu", {"web0-eu", "web99-eu"}),
+        ("db2-web4", {"db2-web0", "db2-web99"}),
+        ("web4.eu", {"web0.eu", "web99.eu"}),
+        ("7", {"0", "99"}),
+    ],
+)
+def testNumberedVariants_whenFirstLabelHasANumber_replacesTheLastOne(
+    host: str, variants: set[str]
+) -> None:
+    assert variants <= dnsx_agent._numbered_variants(host)
+
+
+@pytest.mark.parametrize("host", ["www", "www.web4", "ostorlab"])
+def testNumberedVariants_whenFirstLabelHasNoNumber_returnsNothing(host: str) -> None:
+    assert dnsx_agent._numbered_variants(host) == set()
+
+
+def testAgentDnsx_whenNoHostFoundHasANumber_runsNoOtherBruteForce(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    brute_forced = _fake_dnsx(fp, {"www.ostorlab.co", "ostorlab.co"})
+    agent = build_brute_force_agent(1800)
+
+    agent.process(scan_message)
+
+    assert _emitted_hosts(agent_mock) == {"www.ostorlab.co"}
+    assert len(brute_forced) == 1
+
+
+def testAgentDnsx_whenBruteForcedDomainHasANumberItself_triesNoVariantOfIt(
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    """The brute force of a domain stays under it: `web4.ostorlab.co` does not lead to `web5.ostorlab.co`."""
+    zone = {"web4.ostorlab.co", "web5.ostorlab.co", "www.web4.ostorlab.co"}
+    brute_forced = _fake_dnsx(fp, zone)
+    agent = build_brute_force_agent(1800)
+
+    agent.process(
+        message.Message.from_data(
+            "v3.asset.domain_name", data={"name": "web4.ostorlab.co"}
+        )
+    )
+
+    assert _emitted_hosts(agent_mock) == {"www.web4.ostorlab.co"}
+    assert len(brute_forced) == 1
+
+
+def testAgentDnsx_whenMaxSubdomainsReachedByTheWordlist_triesNoVariant(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    brute_forced = _fake_dnsx(fp, {"ns1.ostorlab.co", "ns7.ostorlab.co"})
+    agent = build_brute_force_agent(1800, max_subdomains=1)
+
+    agent.process(scan_message)
+
+    assert _emitted_hosts(agent_mock) == {"ns1.ostorlab.co"}
+    assert len(brute_forced) == 1
+
+
+def testAgentDnsx_whenBudgetSpentByTheWordlist_triesNoVariant(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    mocker: pytest_mock_plugin.MockerFixture,
+) -> None:
+    """The variants share the time budget of the wordlist."""
+    clock = mocker.patch.object(dnsx_agent.time, "monotonic", return_value=0.0)
+
+    def _spend_budget() -> None:
+        clock.return_value = 101.0
+
+    brute_forced = _fake_dnsx(
+        fp, {"ns1.ostorlab.co", "ns7.ostorlab.co"}, on_brute_force=_spend_budget
+    )
+    agent = build_brute_force_agent(100)
+
+    agent.process(scan_message)
+
+    assert _emitted_hosts(agent_mock) == {"ns1.ostorlab.co"}
+    assert len(brute_forced) == 1

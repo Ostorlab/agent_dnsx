@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from typing import Any
 
 from ostorlab.agent import agent
@@ -60,6 +60,9 @@ _DNSX_BRUTE_FORCE_RATE_FLAGS: tuple[str, ...] = (
 # and a run cut by the time budget loses at most one chunk. At the 135 to 230 words per second measured with the
 # rate flags above, a chunk takes 1.5 to 2.5 minutes.
 _BRUTE_FORCE_CHUNK_WORDS = 20_000
+# Hosts are often numbered, like web1 to web20, and a wordlist holds only some of the numbers.
+_NUMBERED_VARIANTS = 100
+_LAST_NUMBER = re.compile(r"(?P<before>.*?)(?P<number>\d+)(?P<after>\D*)")
 # A guard against a hung dnsx run, far above the time a lookup of the discovered hosts takes.
 _DNSX_LOOKUP_TIMEOUT_SECONDS = 600
 
@@ -117,11 +120,59 @@ def _wordlist_chunks(
         if second_chunk is None:
             yield wordlist, len(first_chunk)
             return
-        for chunk in itertools.chain([first_chunk, second_chunk], chunks):
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as chunk_file:
-                chunk_file.write("\n".join(chunk))
-                chunk_file.flush()
-                yield chunk_file.name, len(chunk)
+        yield from _chunk_files(itertools.chain([first_chunk, second_chunk], chunks))
+
+
+def _chunk_files(
+    chunks: Iterable[tuple[str, ...]],
+) -> Generator[tuple[str, int], None, None]:
+    """Write each chunk of words to a file, and yield its path and its number of words."""
+    for chunk in chunks:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as chunk_file:
+            chunk_file.write("\n".join(chunk))
+            chunk_file.flush()
+            yield chunk_file.name, len(chunk)
+
+
+def _numbered_variants(host: str) -> set[str]:
+    """Replace the last number of the first label of a host with 0 to 99, `web4.eu` gives `web0.eu` to `web99.eu`.
+
+    Each number is also padded with zeros to the width of the replaced one, `web04` gives `web4` and `web04`.
+    """
+    label, dot, parent = host.partition(".")
+    match = _LAST_NUMBER.fullmatch(label)
+    if match is None:
+        return set()
+    before, number, after = match.groups()
+    return {
+        f"{before}{str(variant).zfill(width)}{after}{dot}{parent}"
+        for variant in range(_NUMBERED_VARIANTS)
+        for width in (1, len(number))
+    }
+
+
+def _numbered_variant_chunks(
+    domain: str, hosts: set[str]
+) -> Generator[tuple[str, int], None, None]:
+    """Yield the numbered variants of the hosts of a domain as wordlist chunks, until `hosts` brings no new variant.
+
+    `hosts` is read again after each round of chunks: the hosts a round finds can bring other variants.
+    """
+    suffix = f".{domain.rstrip('.').lower()}"
+    tried: set[str] = set()
+    while True:
+        variants: set[str] = set()
+        for host in hosts:
+            if host.endswith(suffix) is True:
+                variants |= _numbered_variants(host.removesuffix(suffix))
+        variants -= tried
+        if len(variants) == 0:
+            return
+        tried |= variants
+        logger.info("trying %d numbered variants under %s", len(variants), domain)
+        yield from _chunk_files(
+            itertools.batched(sorted(variants), _BRUTE_FORCE_CHUNK_WORDS)
+        )
 
 
 def _subdomain_count(domain: str, hosts: set[str]) -> int:
@@ -204,6 +255,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
     def _brute_force(self, domain: str, wordlist: str) -> None:
         """Brute force the subdomains of a domain one wordlist chunk at a time, within `brute_force_timeout` seconds.
 
+        The numbered variants of the hosts found come after the wordlist, as more chunks.
         The hosts of each chunk are resolved and emitted as soon as it ends, so a brute force cut by the budget
         keeps the hosts of the chunks done before. No chunk starts once the budget is spent or once
         `max_subdomains` subdomains are found.
@@ -216,10 +268,15 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         max_subdomains = self.args.get("max_subdomains")
         seen_hosts: set[str] = set()
         words_tried = 0
-        with contextlib.closing(
-            _wordlist_chunks(wordlist, _BRUTE_FORCE_CHUNK_WORDS)
-        ) as chunks:
-            for chunk, chunk_words in chunks:
+        with (
+            contextlib.closing(
+                _wordlist_chunks(wordlist, _BRUTE_FORCE_CHUNK_WORDS)
+            ) as wordlist_chunks,
+            contextlib.closing(
+                _numbered_variant_chunks(domain, seen_hosts)
+            ) as variant_chunks,
+        ):
+            for chunk, chunk_words in itertools.chain(wordlist_chunks, variant_chunks):
                 if (
                     max_subdomains is not None
                     and _subdomain_count(domain, seen_hosts) >= max_subdomains
@@ -249,7 +306,10 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                         self._emit_brute_force_results(domain, results)
                         seen_hosts.update(hosts)
         logger.info(
-            "brute force of %s tried %d words of %s", domain, words_tried, wordlist
+            "brute force of %s tried %d words, wordlist %s",
+            domain,
+            words_tried,
+            wordlist,
         )
 
     def _cap_discovered_hosts(

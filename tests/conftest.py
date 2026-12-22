@@ -427,7 +427,10 @@ def build_max_subdomains_agent(
 
 @pytest.fixture
 def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
-    """Register the resolve, discovery and host resolve runs of a domain, the first resolve returning nothing."""
+    """Register the resolve, discovery and host resolve runs of a domain, the first resolve returning nothing.
+
+    A run on the numbered variants of the hosts is registered too, and finds nothing.
+    """
 
     def _register(domain: str, results: list[dict[str, object]]) -> None:
         fp.register(
@@ -456,6 +459,23 @@ def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
             f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d {domain} "
             f"-w agent/wordlists/100_list.txt -wd {domain}",
             stdout="\n".join(str(result.get("host", domain)) for result in results),
+        )
+        fp.register(
+            [
+                "dnsx",
+                "-silent",
+                "-a",
+                "-r",
+                dnsx_agent._DNSX_RESOLVERS,
+                *dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS,
+                "-d",
+                domain,
+                "-w",
+                fp.any(max=1),
+                "-wd",
+                domain,
+            ],
+            stdout="",
         )
         fp.register(
             [
