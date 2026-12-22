@@ -1,6 +1,7 @@
 """Unittests for the numbered variants the brute force tries after the wordlist."""
 
 import json
+import logging
 import pathlib
 from collections.abc import Callable
 
@@ -10,8 +11,6 @@ from ostorlab.agent.message import message
 from pytest_mock import plugin as pytest_mock_plugin
 
 from agent import dnsx_agent
-
-_WORDLIST = "agent/wordlists/100_list.txt"
 
 
 def _fake_dnsx(
@@ -65,7 +64,7 @@ def testAgentDnsx_whenHostFoundHasANumber_emitsTheOtherNumbersThatResolve(
     agent.process(scan_message)
 
     assert _emitted_hosts(agent_mock) == zone
-    assert set(brute_forced[1]) == {f"ns{number}" for number in range(100)}
+    assert set(brute_forced[1]) == {f"ns{number}" for number in range(100)} - {"ns1"}
 
 
 def testAgentDnsx_whenVariantFoundHasAnotherWidth_triesThePaddedNumbersOnce(
@@ -83,7 +82,8 @@ def testAgentDnsx_whenVariantFoundHasAnotherWidth_triesThePaddedNumbersOnce(
     agent.process(scan_message)
 
     assert _emitted_hosts(agent_mock) == zone
-    assert [len(words) for words in brute_forced] == [100, 100, 10]
+    assert [len(words) for words in brute_forced] == [100, 99, 10]
+    assert "ns1" not in brute_forced[1] + brute_forced[2]
     assert set(brute_forced[2]) == {f"ns0{number}" for number in range(10)}
 
 
@@ -154,14 +154,17 @@ def testAgentDnsx_whenMaxSubdomainsReachedByTheWordlist_triesNoVariant(
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     brute_forced = _fake_dnsx(fp, {"ns1.ostorlab.co", "ns7.ostorlab.co"})
     agent = build_brute_force_agent(1800, max_subdomains=1)
 
-    agent.process(scan_message)
+    with caplog.at_level(logging.INFO):
+        agent.process(scan_message)
 
     assert _emitted_hosts(agent_mock) == {"ns1.ostorlab.co"}
     assert len(brute_forced) == 1
+    assert "numbered variants" not in caplog.text
 
 
 def testAgentDnsx_whenBudgetSpentByTheWordlist_triesNoVariant(

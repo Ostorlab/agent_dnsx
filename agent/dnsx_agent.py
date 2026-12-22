@@ -157,19 +157,21 @@ def _numbered_variant_chunks(
     """Yield the numbered variants of the hosts of a domain as wordlist chunks, until `hosts` brings no new variant.
 
     `hosts` is read again after each round of chunks: the hosts a round finds can bring other variants.
+    The hosts already found are not tried again.
     """
     suffix = f".{domain.rstrip('.').lower()}"
     tried: set[str] = set()
     while True:
+        found = {
+            host.removesuffix(suffix) for host in hosts if host.endswith(suffix) is True
+        }
         variants: set[str] = set()
-        for host in hosts:
-            if host.endswith(suffix) is True:
-                variants |= _numbered_variants(host.removesuffix(suffix))
-        variants -= tried
+        for host in found:
+            variants |= _numbered_variants(host)
+        variants -= tried | found
         if len(variants) == 0:
             return
         tried |= variants
-        logger.info("trying %d numbered variants under %s", len(variants), domain)
         yield from _chunk_files(
             itertools.batched(sorted(variants), _BRUTE_FORCE_CHUNK_WORDS)
         )
