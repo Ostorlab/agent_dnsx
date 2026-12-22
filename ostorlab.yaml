@@ -61,6 +61,10 @@ args:
   - name: "max_subdomains"
     type: "number"
     description: "Maximum number of subdomains to return"
+  - name: "brute_force_timeout"
+    type: "number"
+    value: 1800
+    description: "Seconds the wordlist brute force of a domain may run. The wordlist runs in chunks of 20k words and no chunk starts once the time is spent, the hosts of the chunks done are kept."
   - name: "scope_domain_regex"
     type: "string"
     description: "Regular expression to define domain scanning scope."
