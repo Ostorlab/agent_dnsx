@@ -1,14 +1,17 @@
 """Dnsx Agent implementation"""
 
+import contextlib
 import ipaddress
+import itertools
 import json
 import logging
 import pathlib
 import re
 import subprocess
 import tempfile
+import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from typing import Any
 
 from ostorlab.agent import agent
@@ -53,6 +56,12 @@ _DNSX_BRUTE_FORCE_RATE_FLAGS: tuple[str, ...] = (
     "-timeout",
     "2s",
 )
+# dnsx prints the hosts of a `-wd` run only once the whole wordlist is done, so the wordlist is run in chunks
+# and a run cut by the time budget loses at most one chunk. At the 135 to 230 words per second measured with the
+# rate flags above, a chunk takes 1.5 to 2.5 minutes.
+_BRUTE_FORCE_CHUNK_WORDS = 20_000
+# A guard against a hung dnsx run, far above the time a lookup of the discovered hosts takes.
+_DNSX_LOOKUP_TIMEOUT_SECONDS = 600
 
 
 def _is_ip_address(name: str) -> bool:
@@ -81,6 +90,45 @@ def _a_addresses(results: list[dict[str, Any]]) -> set[str]:
     return addresses
 
 
+def _wordlist_chunks(
+    wordlist: str, chunk_words: int
+) -> Generator[tuple[str, int], None, None]:
+    """Yield the path of each chunk of at most `chunk_words` words of the wordlist, and its number of words.
+
+    A wordlist that fits in a single chunk is yielded as is. Each chunk file is removed once the next one is asked for.
+    A wordlist that can not be read yields no chunk.
+    """
+    with contextlib.ExitStack() as stack:
+        try:
+            lines = stack.enter_context(
+                open(wordlist, encoding="utf-8", errors="ignore")
+            )
+        except OSError as e:
+            logger.error(
+                "skipping brute force, wordlist %s can not be read: %s", wordlist, e
+            )
+            return
+        words = (line.strip() for line in lines)
+        chunks = itertools.batched((word for word in words if word != ""), chunk_words)
+        first_chunk = next(chunks, None)
+        if first_chunk is None:
+            return
+        second_chunk = next(chunks, None)
+        if second_chunk is None:
+            yield wordlist, len(first_chunk)
+            return
+        for chunk in itertools.chain([first_chunk, second_chunk], chunks):
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as chunk_file:
+                chunk_file.write("\n".join(chunk))
+                chunk_file.flush()
+                yield chunk_file.name, len(chunk)
+
+
+def _subdomain_count(domain: str, hosts: set[str]) -> int:
+    """Count the hosts other than the queried domain."""
+    return len(hosts) - (1 if domain.rstrip(".").lower() in hosts else 0)
+
+
 def _is_usable_wordlist(wordlist: str) -> bool:
     """Check if a wordlist path is a readable file with at least one non-blank line."""
     path = pathlib.Path(wordlist)
@@ -107,6 +155,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self._scope_domain_regex: str | None = self.args.get("scope_domain_regex")
         self._report_missing_ptr: bool = self.args.get("report_missing_ptr") is True
         self._usable_wordlist: bool | None = None
+        self._brute_force_timeout: float | None = self.args.get("brute_force_timeout")
 
     def process(self, message: m.Message) -> None:
         """Trigger dnsx scan and emits findings
@@ -150,27 +199,76 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     domain,
                 )
                 return
-            hosts = self._cap_discovered_hosts(
-                domain, self._run_dnsx_discover(domain, wordlist)
-            )
-            if len(hosts) > 0:
-                results = self._run_dnsx_resolve(hosts)
-                if results is not None:
-                    self._emit_brute_force_results(domain, results)
+            self._brute_force(domain, wordlist)
 
-    def _cap_discovered_hosts(self, domain: str, hosts: list[str]) -> list[str]:
+    def _brute_force(self, domain: str, wordlist: str) -> None:
+        """Brute force the subdomains of a domain one wordlist chunk at a time, within `brute_force_timeout` seconds.
+
+        The hosts of each chunk are resolved and emitted as soon as it ends, so a brute force cut by the budget
+        keeps the hosts of the chunks done before. No chunk starts once the budget is spent or once
+        `max_subdomains` subdomains are found.
+        """
+        deadline = (
+            None
+            if self._brute_force_timeout is None
+            else time.monotonic() + self._brute_force_timeout
+        )
+        max_subdomains = self.args.get("max_subdomains")
+        seen_hosts: set[str] = set()
+        words_tried = 0
+        with contextlib.closing(
+            _wordlist_chunks(wordlist, _BRUTE_FORCE_CHUNK_WORDS)
+        ) as chunks:
+            for chunk, chunk_words in chunks:
+                if (
+                    max_subdomains is not None
+                    and _subdomain_count(domain, seen_hosts) >= max_subdomains
+                ):
+                    logger.info(
+                        "stopping brute force of %s, %d subdomains found",
+                        domain,
+                        max_subdomains,
+                    )
+                    break
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    logger.warning(
+                        "stopping brute force of %s, its %s seconds budget is spent",
+                        domain,
+                        self._brute_force_timeout,
+                    )
+                    break
+                discovered = self._run_dnsx_discover(domain, chunk, remaining)
+                if discovered is None:
+                    break
+                words_tried += chunk_words
+                hosts = self._cap_discovered_hosts(domain, discovered, seen_hosts)
+                if len(hosts) > 0:
+                    results = self._run_dnsx_resolve(hosts)
+                    if results is not None:
+                        self._emit_brute_force_results(domain, results)
+                        seen_hosts.update(hosts)
+        logger.info(
+            "brute force of %s tried %d words of %s", domain, words_tried, wordlist
+        )
+
+    def _cap_discovered_hosts(
+        self, domain: str, hosts: list[str], seen_hosts: set[str]
+    ) -> list[str]:
         """Dedupe the discovered hosts under the queried domain and keep the first `max_subdomains` subdomains.
 
+        `seen_hosts` holds the hosts emitted from the earlier chunks of the brute force: they are not kept again and
+        count toward the cap.
         Records of hosts past the cap are never emitted, so resolving them would only waste DNS lookups.
         The queried domain does not count toward the cap, as in `_emit_brute_force_results`.
         """
         domain = domain.rstrip(".").lower()
         max_subdomains = self.args.get("max_subdomains")
         kept: dict[str, None] = {}
-        subdomain_count = 0
+        subdomain_count = _subdomain_count(domain, seen_hosts)
         for host in hosts:
             normalized = host.rstrip(".").lower()
-            if normalized in kept:
+            if normalized in kept or normalized in seen_hosts:
                 continue
             if normalized != domain and normalized.endswith(f".{domain}") is False:
                 logger.info("dropping host %s, not under %s", normalized, domain)
@@ -316,15 +414,27 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             probe_file,
         ]
 
-    def _run_dnsx_discover(self, domain: str, wordlist: str) -> list[str]:
-        """Run the dnsx brute force and returns the discovered hostnames.
+    def _run_dnsx_discover(
+        self, domain: str, wordlist: str, timeout: float | None
+    ) -> list[str] | None:
+        """Run the dnsx brute force and returns the discovered hostnames, None if it runs past `timeout` seconds.
 
         dnsx prints nothing when `-wd` and `-json` are combined, so the discovery prints plain hostnames
         and the hosts are resolved in a second run.
         """
         command = self._prepare_command_discover(domain, wordlist)
         logger.debug("running command %s", command)
-        result = subprocess.run(command, capture_output=True, check=False)
+        try:
+            result = subprocess.run(
+                command, capture_output=True, check=False, timeout=timeout
+            )
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "stopping brute force of %s, its %s seconds budget ran out during a run",
+                domain,
+                self._brute_force_timeout,
+            )
+            return None
         if result.returncode != 0:
             logger.warning(
                 "dnsx discovery failed for domain %s (exit %s): %s",
@@ -366,7 +476,20 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             input_domain.flush()
             command = self._prepare_command_resolve(input_domain.name)
             logger.debug("running command %s", command)
-            result = subprocess.run(command, capture_output=True, check=False)
+            try:
+                result = subprocess.run(
+                    command,
+                    capture_output=True,
+                    check=False,
+                    timeout=_DNSX_LOOKUP_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired:
+                logger.warning(
+                    "dnsx resolve of %d hosts timed out after %d seconds",
+                    len(hosts),
+                    _DNSX_LOOKUP_TIMEOUT_SECONDS,
+                )
+                return None
             if result.returncode != 0:
                 logger.warning(
                     "dnsx resolve failed for %d hosts (exit %s): %s",
@@ -499,7 +622,21 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             input_file.flush()
             command = prepare_command(input_file.name)
             logger.debug("running command %s", command)
-            result = subprocess.run(command, capture_output=True, check=False)
+            try:
+                result = subprocess.run(
+                    command,
+                    capture_output=True,
+                    check=False,
+                    timeout=_DNSX_LOOKUP_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired:
+                logger.warning(
+                    "dnsx command %s timed out for %s after %d seconds",
+                    command,
+                    input_name,
+                    _DNSX_LOOKUP_TIMEOUT_SECONDS,
+                )
+                return None
         if result.returncode != 0:
             logger.warning(
                 "dnsx command %s failed for %s (exit %s): %s",
