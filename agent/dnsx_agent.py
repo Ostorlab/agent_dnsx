@@ -312,7 +312,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         The hosts of each chunk are resolved, emitted and added to `seen_hosts` as soon as it ends, so a brute force
         cut by the budget keeps the hosts of the chunks done before. No chunk starts once the budget is spent or once
         `max_subdomains` subdomains are found. Returns the number of words tried.
-        With `skip_reported_hosts`, the hosts an earlier brute force of the scan reported are dropped before the cap.
+        With `skip_reported_hosts`, the hosts the scan already processed or reported are dropped before the cap.
         """
         deadline = (
             None
@@ -353,9 +353,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                 discovered = [
                     host
                     for host in discovered
-                    if self.set_is_member(
-                        b"agent_dnsx_brute_force_host", host.rstrip(".").lower()
-                    )
+                    if self.set_is_member(b"agent_dnsx_asset", host.rstrip(".").lower())
                     is False
                 ]
             hosts = self._cap_discovered_hosts(domain, discovered, seen_hosts)
