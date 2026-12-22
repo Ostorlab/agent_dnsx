@@ -452,7 +452,7 @@ def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
             stdout="",
         )
         fp.register(
-            f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d {domain} "
+            f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -t 100 -rl 400 -retry 2 -timeout 2s -d {domain} "
             f"-w agent/wordlists/100_list.txt -wd {domain}",
             stdout="\n".join(str(result.get("host", domain)) for result in results),
         )

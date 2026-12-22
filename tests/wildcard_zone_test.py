@@ -12,7 +12,7 @@ from ostorlab.agent.message import message
 from agent import dnsx_agent
 
 _BRUTE_FORCE_COMMAND = (
-    f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -d ostorlab.co "
+    f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -t 100 -rl 400 -retry 2 -timeout 2s -d ostorlab.co "
     "-w agent/wordlists/100_list.txt -wd ostorlab.co"
 )
 

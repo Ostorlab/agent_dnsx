@@ -38,7 +38,21 @@ TXT_RECORD = "txt"
 # TLS-RPT is published as a TXT record at this prefix, see RFC 8460.
 TLS_RPT_PREFIX = "_smtp._tls"
 TLS_RPT_RECORD = "tls_rpt"
-_DNSX_RESOLVERS: str = "1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4,9.9.9.9,149.112.112.112"
+# Quad9 (9.9.9.9, 149.112.112.112) is left out: it drops or refuses bulk queries, which the brute force counts
+# as names that do not exist.
+_DNSX_RESOLVERS: str = "1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4"
+# The brute force runs 100 threads capped at 400 names per second. Each name is asked at most twice, waiting 2 seconds
+# for each answer; dnsx also asks a name that does not exist twice, so the cap is about 800 queries per second.
+_DNSX_BRUTE_FORCE_RATE_FLAGS: tuple[str, ...] = (
+    "-t",
+    "100",
+    "-rl",
+    "400",
+    "-retry",
+    "2",
+    "-timeout",
+    "2s",
+)
 
 
 def _is_ip_address(name: str) -> bool:
@@ -336,6 +350,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             "-a",
             "-r",
             _DNSX_RESOLVERS,
+            *_DNSX_BRUTE_FORCE_RATE_FLAGS,
             "-d",
             domain,
             "-w",
