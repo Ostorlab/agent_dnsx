@@ -90,20 +90,32 @@ def testAgentDnsx_whenVariantFoundHasAnotherWidth_triesThePaddedNumbersOnce(
 @pytest.mark.parametrize(
     ("host", "variants"),
     [
-        ("web4", {"web0", "web99"}),
-        ("web04", {"web4", "web00", "web05", "web99"}),
-        ("srv001", {"srv2", "srv002", "srv099"}),
-        ("srv120", {"srv0", "srv000", "srv99", "srv099"}),
-        ("web4-eu", {"web0-eu", "web99-eu"}),
-        ("db2-web4", {"db2-web0", "db2-web99"}),
-        ("web4.eu", {"web0.eu", "web99.eu"}),
-        ("7", {"0", "99"}),
+        ("web4", {f"web{number}" for number in range(100)}),
+        (
+            "web04",
+            {f"web{number}" for number in range(100)}
+            | {f"web{number:02d}" for number in range(100)},
+        ),
+        (
+            "srv001",
+            {f"srv{number}" for number in range(100)}
+            | {f"srv{number:03d}" for number in range(100)},
+        ),
+        (
+            "srv120",
+            {f"srv{number}" for number in range(100)}
+            | {f"srv{number:03d}" for number in range(100)},
+        ),
+        ("web4-eu", {f"web{number}-eu" for number in range(100)}),
+        ("db2-web4", {f"db2-web{number}" for number in range(100)}),
+        ("web4.eu", {f"web{number}.eu" for number in range(100)}),
+        ("7", {str(number) for number in range(100)}),
     ],
 )
 def testNumberedVariants_whenFirstLabelHasANumber_replacesTheLastOne(
     host: str, variants: set[str]
 ) -> None:
-    assert variants <= dnsx_agent._numbered_variants(host)
+    assert dnsx_agent._numbered_variants(host) == variants
 
 
 @pytest.mark.parametrize("host", ["www", "www.web4", "ostorlab"])
@@ -155,7 +167,9 @@ def testAgentDnsx_whenMaxSubdomainsReachedByTheWordlist_triesNoVariant(
     agent_persist_mock: dict[str | bytes, str | bytes],
     fp: pytest_subprocess.FakeProcess,
     caplog: pytest.LogCaptureFixture,
+    mocker: pytest_mock_plugin.MockerFixture,
 ) -> None:
+    numbered_variants = mocker.spy(dnsx_agent, "_numbered_variants")
     brute_forced = _fake_dnsx(fp, {"ns1.ostorlab.co", "ns7.ostorlab.co"})
     agent = build_brute_force_agent(1800, max_subdomains=1)
 
@@ -164,7 +178,8 @@ def testAgentDnsx_whenMaxSubdomainsReachedByTheWordlist_triesNoVariant(
 
     assert _emitted_hosts(agent_mock) == {"ns1.ostorlab.co"}
     assert len(brute_forced) == 1
-    assert "numbered variants" not in caplog.text
+    assert "tried 100 words" in caplog.text
+    numbered_variants.assert_not_called()
 
 
 def testAgentDnsx_whenBudgetSpentByTheWordlist_triesNoVariant(
@@ -177,6 +192,7 @@ def testAgentDnsx_whenBudgetSpentByTheWordlist_triesNoVariant(
 ) -> None:
     """The variants share the time budget of the wordlist."""
     clock = mocker.patch.object(dnsx_agent.time, "monotonic", return_value=0.0)
+    numbered_variants = mocker.spy(dnsx_agent, "_numbered_variants")
 
     def _spend_budget() -> None:
         clock.return_value = 101.0
@@ -190,6 +206,7 @@ def testAgentDnsx_whenBudgetSpentByTheWordlist_triesNoVariant(
 
     assert _emitted_hosts(agent_mock) == {"ns1.ostorlab.co"}
     assert len(brute_forced) == 1
+    numbered_variants.assert_not_called()
 
 
 def _domain_message(name: str) -> message.Message:

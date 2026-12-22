@@ -314,7 +314,8 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         )
         max_subdomains = self.args.get("max_subdomains")
         words_tried = 0
-        for chunk, chunk_words in chunks:
+        chunk_iterator = iter(chunks)
+        while True:
             if (
                 max_subdomains is not None
                 and _subdomain_count(domain, seen_hosts) >= max_subdomains
@@ -333,6 +334,10 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     self._brute_force_timeout,
                 )
                 break
+            next_chunk = next(chunk_iterator, None)
+            if next_chunk is None:
+                break
+            chunk, chunk_words = next_chunk
             discovered = self._run_dnsx_discover(domain, chunk, remaining)
             if discovered is None:
                 break
