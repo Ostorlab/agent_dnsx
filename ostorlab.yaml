@@ -60,7 +60,7 @@ args:
     description: "Path to wordlist to brute force DNS, the agent ships with a 100, 10k and 2M subdomains list at /app/agent/wordlists/[100,10k,2m]_list.txt"
   - name: "main_domain_wordlist"
     type: "string"
-    description: "Path to the wordlist used instead of `wordlist` for the registered domains the scan targets, like example.com. Subdomains and the domains found by other agents keep `wordlist`. Not set: every domain uses `wordlist`."
+    description: "Path to a second wordlist, tried after `wordlist` on the registered domains the scan targets, like example.com. Subdomains and the domains found by other agents are not tried with it. Raise `brute_force_timeout` when it is long, both wordlists share it."
   - name: "max_subdomains"
     type: "number"
     description: "Maximum number of subdomains to return"

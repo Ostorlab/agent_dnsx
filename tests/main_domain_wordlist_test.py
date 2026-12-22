@@ -34,7 +34,7 @@ def _wordlists_used(
 
 
 @pytest.mark.parametrize("domain", ["example.com", "example.co.uk", "Example.com."])
-def testAgentDnsx_whenScanTargetIsAMainDomain_usesTheMainDomainWordlist(
+def testAgentDnsx_whenScanTargetIsAMainDomain_triesTheMainDomainWordlistAfterTheOther(
     fp: pytest_subprocess.FakeProcess,
     dnsx_wordlist_agent_factory: Callable[..., dnsx_agent.DnsxAgent],
     agent_persist_mock: dict[str | bytes, str | bytes],
@@ -44,17 +44,20 @@ def testAgentDnsx_whenScanTargetIsAMainDomain_usesTheMainDomainWordlist(
 
     assert _wordlists_used(
         fp, agent, domain, {"control": {"agents": ["inject_asset"]}}
-    ) == [MAIN_DOMAIN_WORDLIST]
+    ) == [SMALL_WORDLIST, MAIN_DOMAIN_WORDLIST]
 
 
-def testAgentDnsx_whenControlEnvelopeHasNoAgentPath_usesTheMainDomainWordlist(
+def testAgentDnsx_whenControlEnvelopeHasNoAgentPath_triesTheMainDomainWordlist(
     fp: pytest_subprocess.FakeProcess,
     dnsx_wordlist_agent_factory: Callable[..., dnsx_agent.DnsxAgent],
     agent_persist_mock: dict[str | bytes, str | bytes],
 ) -> None:
     agent = dnsx_wordlist_agent_factory(SMALL_WORDLIST, MAIN_DOMAIN_WORDLIST)
 
-    assert _wordlists_used(fp, agent, "example.com", {}) == [MAIN_DOMAIN_WORDLIST]
+    assert _wordlists_used(fp, agent, "example.com", {}) == [
+        SMALL_WORDLIST,
+        MAIN_DOMAIN_WORDLIST,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -65,7 +68,7 @@ def testAgentDnsx_whenControlEnvelopeHasNoAgentPath_usesTheMainDomainWordlist(
         ("m13.example.com", ["inject_asset", "subfinder"]),
     ],
 )
-def testAgentDnsx_whenDomainIsASubdomainOrFoundByAnAgent_usesTheOtherWordlist(
+def testAgentDnsx_whenDomainIsASubdomainOrFoundByAnAgent_triesNoMainDomainWordlist(
     fp: pytest_subprocess.FakeProcess,
     dnsx_wordlist_agent_factory: Callable[..., dnsx_agent.DnsxAgent],
     agent_persist_mock: dict[str | bytes, str | bytes],
@@ -79,7 +82,7 @@ def testAgentDnsx_whenDomainIsASubdomainOrFoundByAnAgent_usesTheOtherWordlist(
     ]
 
 
-def testAgentDnsx_whenMainDomainWordlistIsMissing_usesTheOtherWordlist(
+def testAgentDnsx_whenMainDomainWordlistIsMissing_triesTheOtherOnly(
     fp: pytest_subprocess.FakeProcess,
     dnsx_wordlist_agent_factory: Callable[..., dnsx_agent.DnsxAgent],
     agent_persist_mock: dict[str | bytes, str | bytes],

@@ -176,6 +176,15 @@ def _numbered_variant_chunks(
         )
 
 
+def _brute_force_words(
+    domain: str, wordlists: list[str], hosts: set[str]
+) -> Generator[tuple[str, int], None, None]:
+    """Yield the chunks of each wordlist, followed by the numbered variants of the hosts found so far."""
+    for wordlist in wordlists:
+        yield from _wordlist_chunks(wordlist, _BRUTE_FORCE_CHUNK_WORDS)
+        yield from _numbered_variant_chunks(domain, hosts)
+
+
 def _subdomain_count(domain: str, hosts: set[str]) -> int:
     """Count the hosts other than the queried domain."""
     return len(hosts) - (1 if domain.rstrip(".").lower() in hosts else 0)
@@ -248,8 +257,8 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         self._emit_tls_rpt(domain)
 
-        wordlist = self._brute_force_wordlist(domain)
-        if wordlist is not None:
+        wordlists = self._brute_force_wordlists(domain)
+        if len(wordlists) > 0:
             self._brute_force_siblings(domain)
             domain_addresses = _a_addresses(results or [])
             if (
@@ -261,27 +270,20 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     domain,
                 )
                 return
-            self._brute_force(domain, wordlist)
+            self._brute_force(domain, wordlists)
 
-    def _brute_force(self, domain: str, wordlist: str) -> None:
-        """Brute force the subdomains of a domain with a wordlist, then with the numbered variants of the hosts found."""
+    def _brute_force(self, domain: str, wordlists: list[str]) -> None:
+        """Brute force the subdomains of a domain with each wordlist and the numbered variants of the hosts found."""
         seen_hosts: set[str] = set()
-        with (
-            contextlib.closing(
-                _wordlist_chunks(wordlist, _BRUTE_FORCE_CHUNK_WORDS)
-            ) as wordlist_chunks,
-            contextlib.closing(
-                _numbered_variant_chunks(domain, seen_hosts)
-            ) as variant_chunks,
-        ):
-            words_tried = self._brute_force_chunks(
-                domain, itertools.chain(wordlist_chunks, variant_chunks), seen_hosts
-            )
+        with contextlib.closing(
+            _brute_force_words(domain, wordlists, seen_hosts)
+        ) as chunks:
+            words_tried = self._brute_force_chunks(domain, chunks, seen_hosts)
         logger.info(
-            "brute force of %s tried %d words, wordlist %s",
+            "brute force of %s tried %d words, wordlists %s",
             domain,
             words_tried,
-            wordlist,
+            ", ".join(wordlists),
         )
 
     def _brute_force_siblings(self, domain: str) -> None:
@@ -377,21 +379,17 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             kept[normalized] = None
         return list(kept)
 
-    def _brute_force_wordlist(self, domain: str) -> str | None:
-        """Choose the wordlist of the domain: `main_domain_wordlist` for the main domains the scan targets, `wordlist`
-        for the others. None when there is nothing to brute force with."""
-        main_domain_wordlist = self.args.get("main_domain_wordlist")
-        if (
-            main_domain_wordlist is not None
-            and self._is_scan_target() is True
-            and _is_main_domain(domain) is True
-            and self._wordlist_is_usable(main_domain_wordlist) is True
-        ):
-            return main_domain_wordlist
-        wordlist = self.args.get("wordlist")
-        if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
-            return wordlist
-        return None
+    def _brute_force_wordlists(self, domain: str) -> list[str]:
+        """Choose the wordlists of the domain: `wordlist`, then `main_domain_wordlist` for the main domains the scan
+        targets. The big list comes second, so a brute force cut by its time budget has tried the common names."""
+        wordlists = [self.args.get("wordlist")]
+        if self._is_scan_target() is True and _is_main_domain(domain) is True:
+            wordlists.append(self.args.get("main_domain_wordlist"))
+        return [
+            wordlist
+            for wordlist in wordlists
+            if wordlist is not None and self._wordlist_is_usable(wordlist) is True
+        ]
 
     def _is_scan_target(self) -> bool:
         """Check if the message comes straight from the agent that injects the targets, not from a discovery agent."""
