@@ -440,7 +440,10 @@ def build_max_subdomains_agent(
 
 @pytest.fixture
 def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
-    """Register the resolve, discovery and host resolve runs of a domain, the first resolve returning nothing."""
+    """Register the resolve, discovery and host resolve runs of a domain, the first resolve returning nothing.
+
+    A run on the numbered variants of the hosts is registered too, and finds nothing.
+    """
 
     def _register(domain: str, results: list[dict[str, object]]) -> None:
         fp.register(
@@ -475,6 +478,23 @@ def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
                 "dnsx",
                 "-silent",
                 "-a",
+                "-r",
+                dnsx_agent._DNSX_RESOLVERS,
+                *dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS,
+                "-d",
+                domain,
+                "-w",
+                fp.any(max=1),
+                "-wd",
+                domain,
+            ],
+            stdout="",
+        )
+        fp.register(
+            [
+                "dnsx",
+                "-silent",
+                "-a",
                 "-aaaa",
                 "-cname",
                 "-ns",
@@ -500,11 +520,13 @@ def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
 def build_brute_force_agent(
     agent_mock: list[message.Message],
 ) -> Callable[..., dnsx_agent.DnsxAgent]:
-    """Builder of DNSX Agents with the 100 words list, a brute force budget and an optional cap on subdomains."""
+    """Builder of DNSX Agents with the 100 words list, a brute force budget, and optional subdomains cap and scope."""
     del agent_mock
 
     def _build(
-        brute_force_timeout: float, max_subdomains: int | None = None
+        brute_force_timeout: float,
+        max_subdomains: int | None = None,
+        scope_domain_regex: str | None = None,
     ) -> dnsx_agent.DnsxAgent:
         args = [
             utils_definitions.Arg(
@@ -524,6 +546,14 @@ def build_brute_force_agent(
                     name="max_subdomains",
                     type="int",
                     value=json.dumps(max_subdomains).encode(),
+                )
+            )
+        if scope_domain_regex is not None:
+            args.append(
+                utils_definitions.Arg(
+                    name="scope_domain_regex",
+                    type="string",
+                    value=json.dumps(scope_domain_regex).encode(),
                 )
             )
         with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:

@@ -1903,7 +1903,7 @@ def testAgentDnsx_whenBruteForceDiscoversHosts_emitsRecordsAndDomainNameForEachH
     )
     _register_brute_force(
         fp,
-        '{"host":"m29.ostorlab.co","a":["1.1.1.1"]}\n{"host":"m30.ostorlab.co","a":["2.2.2.2"]}',
+        '{"host":"api.ostorlab.co","a":["1.1.1.1"]}\n{"host":"app.ostorlab.co","a":["2.2.2.2"]}',
     )
     register_tls_rpt_lookup()
     dnsx_record_wordlist_agent.start()
@@ -1915,14 +1915,14 @@ def testAgentDnsx_whenBruteForceDiscoversHosts_emitsRecordsAndDomainNameForEachH
         for m in agent_mock
         if m.selector == "v3.asset.domain_name"
     ) == [
-        ("v3.asset.domain_name", "m29.ostorlab.co"),
-        ("v3.asset.domain_name", "m30.ostorlab.co"),
+        ("v3.asset.domain_name", "api.ostorlab.co"),
+        ("v3.asset.domain_name", "app.ostorlab.co"),
     ]
     assert sorted(
         (m.data["name"], m.data["values"][0])
         for m in agent_mock
         if m.selector == "v3.asset.domain_name.dns_record"
-    ) == [("m29.ostorlab.co", "1.1.1.1"), ("m30.ostorlab.co", "2.2.2.2")]
+    ) == [("api.ostorlab.co", "1.1.1.1"), ("app.ostorlab.co", "2.2.2.2")]
 
 
 def testAgentDnsx_whenWordlistConfigured_discoveryKeepsWildcardFilterWithoutJson(
