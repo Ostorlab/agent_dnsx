@@ -1,10 +1,11 @@
 """Tests for the choice of the brute force wordlist."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
+import pytest_subprocess
 from ostorlab.agent.message import message
-from pytest_mock import plugin
 
 from agent import dnsx_agent
 
@@ -13,38 +14,47 @@ MAIN_DOMAIN_WORDLIST = "agent/wordlists/10k_list.txt"
 
 
 def _wordlists_used(
-    mocker: plugin.MockerFixture,
+    fp: pytest_subprocess.FakeProcess,
     agent: dnsx_agent.DnsxAgent,
     domain: str,
-    path: list[str],
+    control: dict[str, Any],
 ) -> list[str]:
-    """Process a domain that went through the agents of `path`, and return the wordlists of its brute force."""
-    mocker.patch.object(agent, "_run_dnsx_resolve", return_value=None)
-    mocker.patch.object(agent, "_run_dnsx_txt", return_value=None)
-    discover = mocker.patch.object(agent, "_run_dnsx_discover", return_value=[])
-    agent._control_message = message.Message.from_data(
-        "v3.control", data={"control": {"agents": path}, "message": b""}
-    )
+    """Send a domain in a control envelope holding `control`, and return the `-w` value of each brute force run."""
+    fp.register([fp.any()], occurrences=10)
+    raw_domain = message.Message.from_data(
+        "v3.asset.domain_name", data={"name": domain}
+    ).raw
+    raw_envelope = message.Message.from_data(
+        "v3.control", data={**control, "message": raw_domain}
+    ).raw
 
-    agent.process(
-        message.Message.from_data("v3.asset.domain_name", data={"name": domain})
-    )
+    agent.process_message("v3.asset.domain_name.uuid", raw_envelope)
 
-    return [call.args[1] for call in discover.call_args_list]
+    return [str(call[list(call).index("-w") + 1]) for call in fp.calls if "-w" in call]
 
 
 @pytest.mark.parametrize("domain", ["example.com", "example.co.uk", "Example.com."])
 def testAgentDnsx_whenScanTargetIsAMainDomain_usesTheMainDomainWordlist(
-    mocker: plugin.MockerFixture,
+    fp: pytest_subprocess.FakeProcess,
     dnsx_wordlist_agent_factory: Callable[..., dnsx_agent.DnsxAgent],
     agent_persist_mock: dict[str | bytes, str | bytes],
     domain: str,
 ) -> None:
     agent = dnsx_wordlist_agent_factory(SMALL_WORDLIST, MAIN_DOMAIN_WORDLIST)
 
-    assert _wordlists_used(mocker, agent, domain, ["inject_asset"]) == [
-        MAIN_DOMAIN_WORDLIST
-    ]
+    assert _wordlists_used(
+        fp, agent, domain, {"control": {"agents": ["inject_asset"]}}
+    ) == [MAIN_DOMAIN_WORDLIST]
+
+
+def testAgentDnsx_whenControlEnvelopeHasNoAgentPath_usesTheMainDomainWordlist(
+    fp: pytest_subprocess.FakeProcess,
+    dnsx_wordlist_agent_factory: Callable[..., dnsx_agent.DnsxAgent],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+) -> None:
+    agent = dnsx_wordlist_agent_factory(SMALL_WORDLIST, MAIN_DOMAIN_WORDLIST)
+
+    assert _wordlists_used(fp, agent, "example.com", {}) == [MAIN_DOMAIN_WORDLIST]
 
 
 @pytest.mark.parametrize(
@@ -56,7 +66,7 @@ def testAgentDnsx_whenScanTargetIsAMainDomain_usesTheMainDomainWordlist(
     ],
 )
 def testAgentDnsx_whenDomainIsASubdomainOrFoundByAnAgent_usesTheOtherWordlist(
-    mocker: plugin.MockerFixture,
+    fp: pytest_subprocess.FakeProcess,
     dnsx_wordlist_agent_factory: Callable[..., dnsx_agent.DnsxAgent],
     agent_persist_mock: dict[str | bytes, str | bytes],
     domain: str,
@@ -64,28 +74,30 @@ def testAgentDnsx_whenDomainIsASubdomainOrFoundByAnAgent_usesTheOtherWordlist(
 ) -> None:
     agent = dnsx_wordlist_agent_factory(SMALL_WORDLIST, MAIN_DOMAIN_WORDLIST)
 
-    assert _wordlists_used(mocker, agent, domain, path) == [SMALL_WORDLIST]
+    assert _wordlists_used(fp, agent, domain, {"control": {"agents": path}}) == [
+        SMALL_WORDLIST
+    ]
 
 
 def testAgentDnsx_whenMainDomainWordlistIsMissing_usesTheOtherWordlist(
-    mocker: plugin.MockerFixture,
+    fp: pytest_subprocess.FakeProcess,
     dnsx_wordlist_agent_factory: Callable[..., dnsx_agent.DnsxAgent],
     agent_persist_mock: dict[str | bytes, str | bytes],
 ) -> None:
     agent = dnsx_wordlist_agent_factory(SMALL_WORDLIST, "/missing_list.txt")
 
-    assert _wordlists_used(mocker, agent, "example.com", ["inject_asset"]) == [
-        SMALL_WORDLIST
-    ]
+    assert _wordlists_used(
+        fp, agent, "example.com", {"control": {"agents": ["inject_asset"]}}
+    ) == [SMALL_WORDLIST]
 
 
 def testAgentDnsx_whenMainDomainWordlistIsNotSet_usesTheSameWordlistForEveryDomain(
-    mocker: plugin.MockerFixture,
+    fp: pytest_subprocess.FakeProcess,
     dnsx_wordlist_agent_factory: Callable[..., dnsx_agent.DnsxAgent],
     agent_persist_mock: dict[str | bytes, str | bytes],
 ) -> None:
     agent = dnsx_wordlist_agent_factory(SMALL_WORDLIST)
 
-    assert _wordlists_used(mocker, agent, "example.com", ["inject_asset"]) == [
-        SMALL_WORDLIST
-    ]
+    assert _wordlists_used(
+        fp, agent, "example.com", {"control": {"agents": ["inject_asset"]}}
+    ) == [SMALL_WORDLIST]

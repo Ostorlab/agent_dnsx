@@ -310,7 +310,8 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         """Check if the message comes straight from the agent that injects the targets, not from a discovery agent."""
         if self._control_message is None:
             return True
-        return len(self._control_message.data["control"]["agents"]) <= 1
+        agents = self._control_message.data.get("control", {}).get("agents", [])
+        return len(agents) <= 1
 
     def _wordlist_is_usable(self, wordlist: str) -> bool:
         """Check a wordlist once per agent: it does not change while the agent runs, so it is logged once."""
