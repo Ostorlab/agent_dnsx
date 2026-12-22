@@ -20,6 +20,7 @@ from ostorlab.agent.message import message as m
 from ostorlab.agent.mixins import agent_persist_mixin as persist_mixin
 from ostorlab.runtimes import definitions as runtime_definitions
 from rich import logging as rich_logging
+from tld import utils as tld_utils
 
 from agent import result_parser
 
@@ -129,6 +130,15 @@ def _subdomain_count(domain: str, hosts: set[str]) -> int:
     return len(hosts) - (1 if domain.rstrip(".").lower() in hosts else 0)
 
 
+def _is_main_domain(domain: str) -> bool:
+    """Check if a domain is a registered domain, like example.com or example.co.uk, and not a subdomain of one."""
+    normalized = domain.rstrip(".").lower()
+    return (
+        tld_utils.get_fld(normalized, fix_protocol=True, fail_silently=True)
+        == normalized
+    )
+
+
 def _is_usable_wordlist(wordlist: str) -> bool:
     """Check if a wordlist path is a readable file with at least one non-blank line."""
     path = pathlib.Path(wordlist)
@@ -154,7 +164,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         persist_mixin.AgentPersistMixin.__init__(self, agent_settings)
         self._scope_domain_regex: str | None = self.args.get("scope_domain_regex")
         self._report_missing_ptr: bool = self.args.get("report_missing_ptr") is True
-        self._usable_wordlist: bool | None = None
+        self._usable_wordlists: dict[str, bool] = {}
         self._brute_force_timeout: float | None = self.args.get("brute_force_timeout")
 
     def process(self, message: m.Message) -> None:
@@ -174,7 +184,6 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         if _is_ip_address(domain) is True:
             logger.debug("skipping %s, it is an IP address, not a domain", domain)
             return
-        wordlist = self.args.get("wordlist")
         logger.info("scanning domain %s", domain)
         if not self.set_add(b"agent_dnsx_asset", domain):
             logger.info("target %s/ was processed before, exiting", domain)
@@ -188,7 +197,8 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         self._emit_tls_rpt(domain)
 
-        if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
+        wordlist = self._brute_force_wordlist(domain)
+        if wordlist is not None:
             domain_addresses = _a_addresses(results or [])
             if (
                 len(domain_addresses) > 0
@@ -280,15 +290,35 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             kept[normalized] = None
         return list(kept)
 
+    def _brute_force_wordlist(self, domain: str) -> str | None:
+        """Choose the wordlist of the domain: `main_domain_wordlist` for the main domains the scan targets, `wordlist`
+        for the others. None when there is nothing to brute force with."""
+        main_domain_wordlist = self.args.get("main_domain_wordlist")
+        if (
+            main_domain_wordlist is not None
+            and self._is_scan_target() is True
+            and _is_main_domain(domain) is True
+            and self._wordlist_is_usable(main_domain_wordlist) is True
+        ):
+            return main_domain_wordlist
+        wordlist = self.args.get("wordlist")
+        if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
+            return wordlist
+        return None
+
+    def _is_scan_target(self) -> bool:
+        """Check if the message comes straight from the agent that injects the targets, not from a discovery agent."""
+        if self._control_message is None:
+            return True
+        return len(self._control_message.data["control"]["agents"]) <= 1
+
     def _wordlist_is_usable(self, wordlist: str) -> bool:
-        """Check the wordlist once per agent: it does not change while the agent runs, so it is logged once."""
-        if self._usable_wordlist is None:
-            self._usable_wordlist = _is_usable_wordlist(wordlist)
-            if self._usable_wordlist is False:
-                logger.error(
-                    "skipping brute force, wordlist %s is missing or empty", wordlist
-                )
-        return self._usable_wordlist
+        """Check a wordlist once per agent: it does not change while the agent runs, so it is logged once."""
+        if wordlist not in self._usable_wordlists:
+            self._usable_wordlists[wordlist] = _is_usable_wordlist(wordlist)
+            if self._usable_wordlists[wordlist] is False:
+                logger.error("wordlist %s is missing or empty, not used", wordlist)
+        return self._usable_wordlists[wordlist]
 
     def _process_ip(self, message: m.Message) -> None:
         """Run a reverse PTR lookup for an IP asset and emit discovered hostnames."""

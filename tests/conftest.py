@@ -274,11 +274,13 @@ def dnsx_record_wordlist_agent(
 @pytest.fixture
 def dnsx_wordlist_agent_factory(
     agent_mock: list[message.Message],
-) -> Callable[[str], dnsx_agent.DnsxAgent]:
-    """Factory building a DNSX Agent for a wordlist path, on a healthcheck port unique to each build."""
+) -> Callable[..., dnsx_agent.DnsxAgent]:
+    """Factory building a DNSX Agent for its wordlist paths, on a healthcheck port unique to each build."""
     del agent_mock
 
-    def _build(wordlist: str) -> dnsx_agent.DnsxAgent:
+    def _build(
+        wordlist: str, main_domain_wordlist: str | None = None
+    ) -> dnsx_agent.DnsxAgent:
         with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
             definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
             settings = runtime_definitions.AgentSettings(
@@ -292,7 +294,18 @@ def dnsx_wordlist_agent_factory(
                         type="string",
                         value=json.dumps(wordlist).encode(),
                     ),
-                ],
+                ]
+                + (
+                    [
+                        utils_definitions.Arg(
+                            name="main_domain_wordlist",
+                            type="string",
+                            value=json.dumps(main_domain_wordlist).encode(),
+                        )
+                    ]
+                    if main_domain_wordlist is not None
+                    else []
+                ),
                 healthcheck_port=next(_RECORD_AGENT_PORTS),
             )
             return dnsx_agent.DnsxAgent(definition, settings)
