@@ -96,8 +96,18 @@ def _wordlist_chunks(
     """Yield the path of each chunk of at most `chunk_words` words of the wordlist, and its number of words.
 
     A wordlist that fits in a single chunk is yielded as is. Each chunk file is removed once the next one is asked for.
+    A wordlist that can not be read yields no chunk.
     """
-    with open(wordlist, encoding="utf-8", errors="ignore") as lines:
+    with contextlib.ExitStack() as stack:
+        try:
+            lines = stack.enter_context(
+                open(wordlist, encoding="utf-8", errors="ignore")
+            )
+        except OSError as e:
+            logger.error(
+                "skipping brute force, wordlist %s can not be read: %s", wordlist, e
+            )
+            return
         words = (line.strip() for line in lines)
         chunks = itertools.batched((word for word in words if word != ""), chunk_words)
         first_chunk = next(chunks, None)
@@ -237,6 +247,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     results = self._run_dnsx_resolve(hosts)
                     if results is not None:
                         self._emit_brute_force_results(domain, results)
+                        seen_hosts.update(hosts)
         logger.info(
             "brute force of %s tried %d words of %s", domain, words_tried, wordlist
         )
@@ -246,8 +257,8 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
     ) -> list[str]:
         """Dedupe the discovered hosts under the queried domain and keep the first `max_subdomains` subdomains.
 
-        `seen_hosts` holds the hosts kept from the earlier chunks of the brute force: they are not kept again and
-        count toward the cap. The hosts kept are added to it.
+        `seen_hosts` holds the hosts emitted from the earlier chunks of the brute force: they are not kept again and
+        count toward the cap.
         Records of hosts past the cap are never emitted, so resolving them would only waste DNS lookups.
         The queried domain does not count toward the cap, as in `_emit_brute_force_results`.
         """
@@ -267,7 +278,6 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     continue
                 subdomain_count += 1
             kept[normalized] = None
-        seen_hosts.update(kept)
         return list(kept)
 
     def _wordlist_is_usable(self, wordlist: str) -> bool:

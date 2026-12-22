@@ -32,14 +32,7 @@ def _discovery_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
         "-a",
         "-r",
         dnsx_agent._DNSX_RESOLVERS,
-        "-t",
-        "100",
-        "-rl",
-        "400",
-        "-retry",
-        "2",
-        "-timeout",
-        "2s",
+        *dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS,
         "-d",
         "ostorlab.co",
         "-w",
@@ -366,3 +359,57 @@ def testAgentDnsx_whenSingleNameLookupTimesOut_logsAndEmitsNothing(
 
     assert "timed out for _smtp._tls.ostorlab.co after 600 seconds" in caplog.text
     assert agent_mock == []
+
+
+def testAgentDnsx_whenChunkHostsResolveFails_hostsDoNotCountTowardMaxSubdomains(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    fake_clock: _FakeClock,
+    chunk_of_40_words: None,
+) -> None:
+    """Hosts whose resolve returns nothing are not emitted, so the next chunks still run and fill the cap."""
+    register_domain_resolve("")
+    register_tls_rpt_lookup()
+    fp.register(_discovery_command(fp), stdout="a.ostorlab.co")
+    fp.register(_hosts_resolve_command(fp), stdout="")
+    fp.register(_discovery_command(fp), stdout="b.ostorlab.co")
+    fp.register(
+        _hosts_resolve_command(fp), stdout='{"host":"b.ostorlab.co","a":["2.2.2.2"]}'
+    )
+    agent = build_brute_force_agent(1800, max_subdomains=1)
+    agent.start()
+
+    agent.process(scan_message)
+
+    assert len([call for call in fp.calls if "-wd" in call]) == 2
+    assert _emitted_domain_names(agent_mock) == ["b.ostorlab.co"]
+
+
+def testAgentDnsx_whenWordlistCanNotBeRead_logsErrorAndRunsNoBruteForce(
+    scan_message: message.Message,
+    dnsx_wordlist_agent_factory: Callable[[str], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A wordlist gone after the usable check is logged, and the domain is processed without a brute force."""
+    monkeypatch.setattr(dnsx_agent, "_is_usable_wordlist", lambda wordlist: True)
+    register_domain_resolve("")
+    register_tls_rpt_lookup()
+    agent = dnsx_wordlist_agent_factory(str(tmp_path / "removed_list.txt"))
+    agent.start()
+
+    agent.process(scan_message)
+
+    assert all("-wd" not in call for call in fp.calls)
+    assert "removed_list.txt can not be read" in caplog.text
