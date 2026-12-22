@@ -15,6 +15,7 @@ from ostorlab.utils import definitions as utils_definitions
 from agent import dnsx_agent
 
 _RECORD_AGENT_PORTS = itertools.count(5310)
+_BRUTE_FORCE_RATE_FLAGS = " ".join(dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS)
 
 
 @pytest.fixture
@@ -452,7 +453,7 @@ def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
             stdout="",
         )
         fp.register(
-            f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} -t 100 -rl 400 -retry 2 -timeout 2s -d {domain} "
+            f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d {domain} "
             f"-w agent/wordlists/100_list.txt -wd {domain}",
             stdout="\n".join(str(result.get("host", domain)) for result in results),
         )
