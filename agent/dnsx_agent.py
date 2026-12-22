@@ -152,18 +152,20 @@ def _numbered_variants(host: str) -> set[str]:
 
 
 def _numbered_variant_chunks(
-    domain: str, hosts: set[str]
+    domain: str, hosts: set[str], known_hosts: frozenset[str] = frozenset()
 ) -> Generator[tuple[str, int], None, None]:
     """Yield the numbered variants of the hosts of a domain as wordlist chunks, until `hosts` brings no new variant.
 
     `hosts` is read again after each round of chunks: the hosts a round finds can bring other variants.
-    The hosts already found are not tried again.
+    The hosts already found and the `known_hosts` found elsewhere are not tried again.
     """
     suffix = f".{domain.rstrip('.').lower()}"
     tried: set[str] = set()
     while True:
         found = {
-            host.removesuffix(suffix) for host in hosts if host.endswith(suffix) is True
+            host.removesuffix(suffix)
+            for host in hosts | known_hosts
+            if host.endswith(suffix) is True
         }
         variants: set[str] = set()
         for host in found:
@@ -229,7 +231,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             return
         wordlist = self.args.get("wordlist")
         logger.info("scanning domain %s", domain)
-        if not self.set_add(b"agent_dnsx_asset", domain):
+        if not self.set_add(b"agent_dnsx_asset", domain.rstrip(".").lower()):
             logger.info("target %s/ was processed before, exiting", domain)
             return
         if self._is_domain_in_scope(domain) is False:
@@ -288,9 +290,11 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             or self._is_domain_in_scope(parent) is False
         ):
             return
-        seen_hosts = {domain.rstrip(".").lower()}
+        seen_hosts: set[str] = set()
         with contextlib.closing(
-            _numbered_variant_chunks(parent, seen_hosts)
+            _numbered_variant_chunks(
+                parent, seen_hosts, frozenset([domain.rstrip(".").lower()])
+            )
         ) as variant_chunks:
             self._brute_force_chunks(parent, variant_chunks, seen_hosts)
 

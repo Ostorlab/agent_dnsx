@@ -245,3 +245,35 @@ def testAgentDnsx_whenParentOfTheReportedHostIsOutOfScope_triesNoVariant(
     agent.process(_domain_message("app-3.ostorlab.co"))
 
     assert _emitted_hosts(agent_mock) == set()
+
+
+def testAgentDnsx_whenParentReceivedWithCapitalsAndTrailingDot_triesTheVariantsOfTheReportedHost(
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    _fake_dnsx(fp, {"fra-app-3.ostorlab.co", "fra-app-12.ostorlab.co"})
+    agent = build_brute_force_agent(1800)
+    agent.process(_domain_message("Ostorlab.co."))
+
+    agent.process(_domain_message("fra-app-3.ostorlab.co"))
+
+    assert _emitted_hosts(agent_mock) == {"fra-app-12.ostorlab.co"}
+
+
+def testAgentDnsx_whenMaxSubdomainsIsOne_emitsOneVariantOfTheReportedHost(
+    scan_message: message.Message,
+    build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+) -> None:
+    """The reported host was not found by the brute force, so it takes no slot of `max_subdomains`."""
+    _fake_dnsx(fp, {"fra-app-3.ostorlab.co", "fra-app-12.ostorlab.co"})
+    agent = build_brute_force_agent(1800, max_subdomains=1)
+    agent.process(scan_message)
+
+    agent.process(_domain_message("fra-app-3.ostorlab.co"))
+
+    assert _emitted_hosts(agent_mock) == {"fra-app-12.ostorlab.co"}
