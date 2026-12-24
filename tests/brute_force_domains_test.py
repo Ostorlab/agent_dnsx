@@ -23,11 +23,13 @@ def _register_brute_force(fp: pytest_subprocess.FakeProcess, domain: str) -> str
     return command
 
 
-@pytest.mark.parametrize("brute_force_domains", [["example.com"], ["Example.COM."]])
+@pytest.mark.parametrize(
+    "brute_force_domains", [["example.com"], ["Example.COM."], "example.com"]
+)
 @pytest.mark.parametrize("name", ["example.com", "Example.COM", "example.com."])
 def testAgentDnsx_whenDomainIsInBruteForceDomains_runsBruteForce(
     name: str,
-    brute_force_domains: list[str],
+    brute_force_domains: list[str] | str,
     build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
@@ -35,7 +37,7 @@ def testAgentDnsx_whenDomainIsInBruteForceDomains_runsBruteForce(
     register_tls_rpt_lookup: Callable[..., None],
     register_domain_resolve: Callable[..., None],
 ) -> None:
-    """A listed domain is brute forced, whatever its case and trailing dot."""
+    """A listed domain is brute forced, whatever its case and trailing dot, also when passed as a scalar."""
     register_domain_resolve()
     register_tls_rpt_lookup()
     command = _register_brute_force(fp, name)

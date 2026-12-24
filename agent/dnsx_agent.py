@@ -156,7 +156,11 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self._report_missing_ptr: bool = self.args.get("report_missing_ptr") is True
         self._usable_wordlist: bool | None = None
         self._brute_force_timeout: float | None = self.args.get("brute_force_timeout")
-        brute_force_domains: list[str] | None = self.args.get("brute_force_domains")
+        brute_force_domains: list[str] | str | None = self.args.get(
+            "brute_force_domains"
+        )
+        if isinstance(brute_force_domains, str):
+            brute_force_domains = [brute_force_domains]
         self._brute_force_domains: set[str] | None = (
             None
             if brute_force_domains is None

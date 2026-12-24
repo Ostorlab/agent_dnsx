@@ -499,7 +499,7 @@ def build_brute_force_agent(
     def _build(
         brute_force_timeout: float,
         max_subdomains: int | None = None,
-        brute_force_domains: list[str] | None = None,
+        brute_force_domains: list[str] | str | None = None,
     ) -> dnsx_agent.DnsxAgent:
         args = [
             utils_definitions.Arg(
