@@ -152,7 +152,7 @@ def testAgentDnsx_whenWildcardProbeFails_runsBruteForce(
     fp: pytest_subprocess.FakeProcess,
     register_tls_rpt_lookup: Callable[..., None],
     register_domain_resolve: Callable[..., None],
-    register_wildcard_probe: Callable[..., None],
+    register_wildcard_probe: Callable[..., list[str | pytest_subprocess.utils.Any]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A failed probe proves nothing, so the brute force still runs with its own wildcard filter."""
@@ -160,13 +160,16 @@ def testAgentDnsx_whenWildcardProbeFails_runsBruteForce(
         '{"host":"ostorlab.co","a":["216.150.1.1"],"status_code":"NOERROR"}'
     )
     register_tls_rpt_lookup()
-    register_wildcard_probe(returncode=1, stderr="resolver error")
+    wildcard_probe_command = register_wildcard_probe(
+        returncode=1, stderr="resolver error"
+    )
     fp.register(_BRUTE_FORCE_COMMAND, stdout="")
     dnsx_record_wordlist_agent.start()
 
     with caplog.at_level(logging.WARNING):
         dnsx_record_wordlist_agent.process(scan_message)
 
+    assert fp.call_count(wildcard_probe_command) == 1
     assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1
     messages = [r.getMessage() for r in caplog.records]
     assert any(
