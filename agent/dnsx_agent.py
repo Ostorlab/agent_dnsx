@@ -389,10 +389,15 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
     def _is_brute_force_domain(self, domain: str) -> bool:
         """Check if a domain is one of `brute_force_domains`. Any domain is without this argument."""
-        return (
+        if (
             self._brute_force_domains is None
             or domain.rstrip(".").lower() in self._brute_force_domains
+        ):
+            return True
+        logger.debug(
+            "skipping the brute force of %s, it is not in brute_force_domains", domain
         )
+        return False
 
     def _can_brute_force(self, domain: str, domain_addresses: set[str]) -> bool:
         """Check with two random subdomains that a brute force can tell the hosts of a domain from its wildcard.
