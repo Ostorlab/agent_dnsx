@@ -66,7 +66,7 @@ def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
         ("ostorlab.co", "a", ("216.150.1.1",)),
         ("ostorlab.co", "tls_rpt", ("v=TLSRPTv1; rua=mailto:tlsrpt@ostorlab.co",)),
     }
-    assert len(set(probed_hosts)) == 2
+    assert len(probed_hosts) == 1
     assert all(host.endswith(".ostorlab.co") for host in probed_hosts) is True
     assert "ostorlab.co" not in probed_hosts
 
@@ -179,6 +179,32 @@ def testAgentDnsx_whenWildcardProbeFails_runsBruteForce(
         is not None
         for text in messages
     )
+
+
+def testAgentDnsx_whenSecondWildcardProbeFails_runsBruteForce(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    register_wildcard_probe: Callable[..., list[str | pytest_subprocess.utils.Any]],
+) -> None:
+    """A wildcard on another address than the domain is brute forced when it can not be compared twice."""
+    register_domain_resolve(_DOMAIN_ANSWER)
+    register_tls_rpt_lookup()
+    wildcard_probe_command = register_wildcard_probe(
+        stdout=_FIRST_PROBE_ANSWER, occurrences=1
+    )
+    register_wildcard_probe(returncode=1, stderr="resolver error", occurrences=1)
+    fp.register(_BRUTE_FORCE_COMMAND, stdout="")
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert fp.call_count(wildcard_probe_command) == 2
+    assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1
 
 
 def testAgentDnsx_whenDomainHasNoAddressAndWildcardIsFixed_runsBruteForce(

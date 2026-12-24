@@ -402,26 +402,26 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
     def _can_brute_force(self, domain: str, domain_addresses: set[str]) -> bool:
         """Check with two random subdomains that a brute force can tell the hosts of a domain from its wildcard.
 
+        - The first one resolves to the addresses of the domain itself: the brute force is not worth running.
         - Neither resolves: there is no wildcard.
         - Both resolve to the same addresses: the `-wd` filter of the brute force drops the names that resolve there.
-          When they are the addresses of the domain itself, the brute force is not worth running.
         - Only one resolves, or they resolve to different addresses: `-wd` lets the fake hosts through.
         """
         first = self._probe_random_subdomain(domain)
         if first is None:
             return True
+        if len(first) > 0 and first == domain_addresses:
+            logger.info(
+                "skipping brute force, any subdomain of %s resolves to its address",
+                domain,
+            )
+            return False
         second = self._probe_random_subdomain(domain)
         if second is None:
             return True
         if first != second:
             logger.warning(
                 "skipping brute force, random subdomains of %s do not resolve to the same addresses",
-                domain,
-            )
-            return False
-        if len(first) > 0 and first == domain_addresses:
-            logger.info(
-                "skipping brute force, any subdomain of %s resolves to its address",
                 domain,
             )
             return False
