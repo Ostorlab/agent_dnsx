@@ -164,7 +164,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self._brute_force_domains: set[str] | None = (
             None
             if brute_force_domains is None
-            else {domain.rstrip(".").lower() for domain in brute_force_domains}
+            else {domain.strip().rstrip(".").lower() for domain in brute_force_domains}
         )
 
     def process(self, message: m.Message) -> None:
