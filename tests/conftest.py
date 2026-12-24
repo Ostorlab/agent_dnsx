@@ -358,14 +358,14 @@ def register_domain_resolve(fp: pytest_subprocess.FakeProcess):
 
 @pytest.fixture
 def register_wildcard_probe(fp: pytest_subprocess.FakeProcess):
-    """Register the random name probe the agent runs before a brute force."""
+    """Register the two random name probes the agent runs before a brute force."""
 
     def _register(
         stdout: str = "",
         returncode: int = 0,
         stderr: str = "",
         callback: Callable[..., None] | None = None,
-        occurrences: int = 1,
+        occurrences: int = 2,
     ) -> list[str | pytest_subprocess.utils.Any]:
         command = [
             "dnsx",
@@ -389,6 +389,12 @@ def register_wildcard_probe(fp: pytest_subprocess.FakeProcess):
         return command
 
     return _register
+
+
+@pytest.fixture
+def zone_is_not_wildcard(register_wildcard_probe: Callable[..., None]) -> None:
+    """Make the wildcard probes of every brute force of the test answer nothing."""
+    register_wildcard_probe(occurrences=10)
 
 
 @pytest.fixture
