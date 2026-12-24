@@ -399,12 +399,14 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         - Only one resolves, or they resolve to different addresses: `-wd` lets the fake hosts through.
         """
         first = self._probe_random_subdomain(domain)
+        if first is None:
+            return True
         second = self._probe_random_subdomain(domain)
-        if first is None or second is None:
+        if second is None:
             return True
         if first != second:
             logger.warning(
-                "skipping brute force, random subdomains of %s resolve to changing addresses",
+                "skipping brute force, random subdomains of %s do not resolve to the same addresses",
                 domain,
             )
             return False
