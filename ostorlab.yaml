@@ -65,6 +65,9 @@ args:
     type: "number"
     value: 1800
     description: "Seconds the wordlist brute force of a domain may run. The wordlist runs in chunks of 20k words and no chunk starts once the time is spent, the hosts of the chunks done are kept."
+  - name: "brute_force_domains"
+    type: "array"
+    description: "Domains to brute force, matched exactly: their subdomains and any other domain are only resolved. An empty list brute forces nothing. Without this argument, every domain received is brute forced."
   - name: "scope_domain_regex"
     type: "string"
     description: "Regular expression to define domain scanning scope."

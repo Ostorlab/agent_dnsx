@@ -493,11 +493,13 @@ def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
 def build_brute_force_agent(
     agent_mock: list[message.Message],
 ) -> Callable[..., dnsx_agent.DnsxAgent]:
-    """Builder of DNSX Agents with the 100 words list, a brute force budget and an optional cap on subdomains."""
+    """Builder of DNSX Agents with the 100 words list, a brute force budget and the optional limits of the brute force."""
     del agent_mock
 
     def _build(
-        brute_force_timeout: float, max_subdomains: int | None = None
+        brute_force_timeout: float,
+        max_subdomains: int | None = None,
+        brute_force_domains: list[str] | None = None,
     ) -> dnsx_agent.DnsxAgent:
         args = [
             utils_definitions.Arg(
@@ -517,6 +519,14 @@ def build_brute_force_agent(
                     name="max_subdomains",
                     type="int",
                     value=json.dumps(max_subdomains).encode(),
+                )
+            )
+        if brute_force_domains is not None:
+            args.append(
+                utils_definitions.Arg(
+                    name="brute_force_domains",
+                    type="array",
+                    value=json.dumps(brute_force_domains).encode(),
                 )
             )
         with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:

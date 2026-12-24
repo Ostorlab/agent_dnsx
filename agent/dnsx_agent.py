@@ -156,6 +156,12 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self._report_missing_ptr: bool = self.args.get("report_missing_ptr") is True
         self._usable_wordlist: bool | None = None
         self._brute_force_timeout: float | None = self.args.get("brute_force_timeout")
+        brute_force_domains: list[str] | None = self.args.get("brute_force_domains")
+        self._brute_force_domains: set[str] | None = (
+            None
+            if brute_force_domains is None
+            else {domain.rstrip(".").lower() for domain in brute_force_domains}
+        )
 
     def process(self, message: m.Message) -> None:
         """Trigger dnsx scan and emits findings
@@ -190,6 +196,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         if (
             wordlist is not None
+            and self._is_brute_force_domain(domain) is True
             and self._wordlist_is_usable(wordlist) is True
             and self._can_brute_force(domain, _a_addresses(results or [])) is True
         ):
@@ -375,6 +382,13 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             return
         self.set_add(b"agent_dnsx_asset", host)
         self.emit(selector="v3.asset.domain_name", data={"name": host})
+
+    def _is_brute_force_domain(self, domain: str) -> bool:
+        """Check if a domain is one of `brute_force_domains`. Any domain is without this argument."""
+        return (
+            self._brute_force_domains is None
+            or domain.rstrip(".").lower() in self._brute_force_domains
+        )
 
     def _can_brute_force(self, domain: str, domain_addresses: set[str]) -> bool:
         """Check with two random subdomains that a brute force can tell the hosts of a domain from its wildcard.
