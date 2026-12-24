@@ -4,7 +4,7 @@ import pathlib
 import re
 
 _WORDLISTS = pathlib.Path(__file__).parent.parent / "agent" / "wordlists"
-_HOST_NAME = re.compile(r"[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?")
+_LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?")
 
 
 def test10kWordlist_always_holdsUniqueHostNames() -> None:
@@ -13,7 +13,11 @@ def test10kWordlist_always_holdsUniqueHostNames() -> None:
 
     assert len(words) == 10_000
     assert len(set(words)) == 10_000
-    assert [word for word in words if _HOST_NAME.fullmatch(word) is None] == []
+    assert [
+        word
+        for word in words
+        if any(_LABEL.fullmatch(label) is None for label in word.split("."))
+    ] == []
 
 
 def test10kWordlist_always_startsWithTheMostCommonHostNames() -> None:
