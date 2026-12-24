@@ -21,7 +21,7 @@ def test10kWordlist_always_holdsUniqueHostNames() -> None:
 
 
 def test10kWordlist_always_startsWithTheMostCommonHostNames() -> None:
-    """The list is ordered by frequency, so a brute force cut by its time budget tried the common names."""
+    """The list is ordered by frequency, so the most common host names come first."""
     words = (_WORDLISTS / "10k_list.txt").read_text(encoding="utf-8").splitlines()
 
     assert {"www", "mail", "vpn", "smtp", "webmail", "autodiscover", "ns1"} <= set(
