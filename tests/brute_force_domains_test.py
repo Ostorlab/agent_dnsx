@@ -23,9 +23,11 @@ def _register_brute_force(fp: pytest_subprocess.FakeProcess, domain: str) -> str
     return command
 
 
+@pytest.mark.parametrize("brute_force_domains", [["example.com"], ["Example.COM."]])
 @pytest.mark.parametrize("name", ["example.com", "Example.COM", "example.com."])
 def testAgentDnsx_whenDomainIsInBruteForceDomains_runsBruteForce(
     name: str,
+    brute_force_domains: list[str],
     build_brute_force_agent: Callable[..., dnsx_agent.DnsxAgent],
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
@@ -37,7 +39,7 @@ def testAgentDnsx_whenDomainIsInBruteForceDomains_runsBruteForce(
     register_domain_resolve()
     register_tls_rpt_lookup()
     command = _register_brute_force(fp, name)
-    agent = build_brute_force_agent(1800, brute_force_domains=["example.com"])
+    agent = build_brute_force_agent(1800, brute_force_domains=brute_force_domains)
     agent.start()
 
     agent.process(message.Message.from_data("v3.asset.domain_name", {"name": name}))
