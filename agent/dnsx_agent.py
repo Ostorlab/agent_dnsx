@@ -188,17 +188,11 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
 
         self._emit_tls_rpt(domain)
 
-        if wordlist is not None and self._wordlist_is_usable(wordlist) is True:
-            domain_addresses = _a_addresses(results or [])
-            if (
-                len(domain_addresses) > 0
-                and self._is_wildcard_zone(domain, domain_addresses) is True
-            ):
-                logger.info(
-                    "skipping brute force, any subdomain of %s resolves to its address",
-                    domain,
-                )
-                return
+        if (
+            wordlist is not None
+            and self._wordlist_is_usable(wordlist) is True
+            and self._can_brute_force(domain, _a_addresses(results or [])) is True
+        ):
             self._brute_force(domain, wordlist)
 
     def _brute_force(self, domain: str, wordlist: str) -> None:
@@ -382,23 +376,46 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         self.set_add(b"agent_dnsx_asset", host)
         self.emit(selector="v3.asset.domain_name", data={"name": host})
 
-    def _is_wildcard_zone(self, domain: str, domain_addresses: set[str]) -> bool:
-        """Check if a random subdomain of the domain resolves to the A addresses of the domain itself.
+    def _can_brute_force(self, domain: str, domain_addresses: set[str]) -> bool:
+        """Check with two random subdomains that a brute force can tell the hosts of a domain from its wildcard.
 
-        A wildcard answering another address is not enough: the `-wd` filter of the brute force still
-        keeps the real hosts that resolve elsewhere.
+        - Neither resolves: there is no wildcard.
+        - Both resolve to the same addresses: the `-wd` filter of the brute force drops the names that resolve there.
+          When they are the addresses of the domain itself, the brute force is not worth running.
+        - Only one resolves, or they resolve to different addresses: `-wd` lets the fake hosts through.
         """
-        probe = f"{uuid.uuid4().hex}.{domain}"
-        result = self._run_dnsx_on_input(probe, self._prepare_command_wildcard_probe)
-        if result is None:
+        first = self._probe_random_subdomain(domain)
+        second = self._probe_random_subdomain(domain)
+        if first is None or second is None:
+            return True
+        if first != second:
+            logger.warning(
+                "skipping brute force, random subdomains of %s resolve to changing addresses",
+                domain,
+            )
             return False
-        probe_results = [
-            json.loads(line)
-            for line in result.stdout.decode().splitlines()
-            if line != ""
-        ]
-        probe_addresses = _a_addresses(probe_results)
-        return len(probe_addresses) > 0 and probe_addresses == domain_addresses
+        if len(first) > 0 and first == domain_addresses:
+            logger.info(
+                "skipping brute force, any subdomain of %s resolves to its address",
+                domain,
+            )
+            return False
+        return True
+
+    def _probe_random_subdomain(self, domain: str) -> set[str] | None:
+        """Return the A addresses of a random subdomain of the domain, None if dnsx fails."""
+        result = self._run_dnsx_on_input(
+            f"{uuid.uuid4().hex}.{domain}", self._prepare_command_wildcard_probe
+        )
+        if result is None:
+            return None
+        return _a_addresses(
+            [
+                json.loads(line)
+                for line in result.stdout.decode().splitlines()
+                if line != ""
+            ]
+        )
 
     def _prepare_command_wildcard_probe(self, probe_file: str) -> list[str]:
         """Prepare the dnsx command that prints the A answer of the probe host, the record the brute force queries."""

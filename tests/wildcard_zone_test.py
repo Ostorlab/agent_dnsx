@@ -17,6 +17,13 @@ _BRUTE_FORCE_COMMAND = (
     f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co "
     "-w agent/wordlists/100_list.txt -wd ostorlab.co"
 )
+_DOMAIN_ANSWER = '{"host":"ostorlab.co","a":["216.150.1.1"],"status_code":"NOERROR"}'
+_FIRST_PROBE_ANSWER = (
+    '{"host":"0a.ostorlab.co","a":["10.0.0.1"],"status_code":"NOERROR"}'
+)
+_SECOND_PROBE_ANSWER = (
+    '{"host":"0b.ostorlab.co","a":["10.0.0.2"],"status_code":"NOERROR"}'
+)
 
 
 def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
@@ -59,9 +66,9 @@ def testAgentDnsx_whenRandomSubdomainResolves_skipsBruteForce(
         ("ostorlab.co", "a", ("216.150.1.1",)),
         ("ostorlab.co", "tls_rpt", ("v=TLSRPTv1; rua=mailto:tlsrpt@ostorlab.co",)),
     }
-    assert len(probed_hosts) == 1
-    assert probed_hosts[0].endswith(".ostorlab.co") is True
-    assert probed_hosts[0] != "ostorlab.co"
+    assert len(set(probed_hosts)) == 2
+    assert all(host.endswith(".ostorlab.co") for host in probed_hosts) is True
+    assert "ostorlab.co" not in probed_hosts
 
 
 def testAgentDnsx_whenRandomSubdomainResolvesToOtherAddressThanDomain_runsBruteForce(
@@ -133,7 +140,7 @@ def testAgentDnsx_whenRandomSubdomainDoesNotResolve_runsBruteForce(
 
     dnsx_record_wordlist_agent.process(scan_message)
 
-    assert fp.call_count(wildcard_probe_command) == 1
+    assert fp.call_count(wildcard_probe_command) == 2
     assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1
 
 
@@ -171,7 +178,7 @@ def testAgentDnsx_whenWildcardProbeFails_runsBruteForce(
     )
 
 
-def testAgentDnsx_whenDomainHasNoAddressAndRandomSubdomainResolves_runsBruteForce(
+def testAgentDnsx_whenDomainHasNoAddressAndWildcardIsFixed_runsBruteForce(
     scan_message: message.Message,
     dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
     agent_mock: list[message.Message],
@@ -181,7 +188,7 @@ def testAgentDnsx_whenDomainHasNoAddressAndRandomSubdomainResolves_runsBruteForc
     register_domain_resolve: Callable[..., None],
     register_wildcard_probe: Callable[..., list[str | pytest_subprocess.utils.Any]],
 ) -> None:
-    """Without an address on the domain there is nothing to compare the probe to, so the brute force runs."""
+    """A wildcard with a fixed address on a domain without address is left to the `-wd` filter."""
     register_domain_resolve()
     register_tls_rpt_lookup()
     wildcard_probe_command = register_wildcard_probe(
@@ -193,5 +200,42 @@ def testAgentDnsx_whenDomainHasNoAddressAndRandomSubdomainResolves_runsBruteForc
 
     dnsx_record_wordlist_agent.process(scan_message)
 
-    assert fp.call_count(wildcard_probe_command) == 0
+    assert fp.call_count(wildcard_probe_command) == 2
     assert fp.call_count(_BRUTE_FORCE_COMMAND) == 1
+
+
+@pytest.mark.parametrize("domain_answer", [_DOMAIN_ANSWER, ""])
+@pytest.mark.parametrize(
+    ("first_answer", "second_answer"),
+    [
+        (_FIRST_PROBE_ANSWER, _SECOND_PROBE_ANSWER),
+        (_FIRST_PROBE_ANSWER, ""),
+        ("", _SECOND_PROBE_ANSWER),
+    ],
+)
+def testAgentDnsx_whenRandomSubdomainsResolveDifferently_skipsBruteForce(
+    domain_answer: str,
+    first_answer: str,
+    second_answer: str,
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    register_wildcard_probe: Callable[..., None],
+) -> None:
+    """The `-wd` filter lets fake hosts through when the wildcard changes its addresses, so nothing is tried."""
+    register_domain_resolve(domain_answer)
+    register_tls_rpt_lookup()
+    register_wildcard_probe(stdout=first_answer, occurrences=1)
+    register_wildcard_probe(stdout=second_answer, occurrences=1)
+    fp.register(_BRUTE_FORCE_COMMAND, stdout="fake.ostorlab.co")
+    register_domain_resolve('{"host":"fake.ostorlab.co","a":["10.0.0.3"]}')
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert fp.call_count(_BRUTE_FORCE_COMMAND) == 0
+    assert [m for m in agent_mock if m.selector == "v3.asset.domain_name"] == []
