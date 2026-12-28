@@ -80,6 +80,7 @@ def testAgentDnsx_whenRandomSubdomainResolvesToOtherAddressThanDomain_runsBruteF
     register_tls_rpt_lookup: Callable[..., None],
     register_domain_resolve: Callable[..., None],
     register_wildcard_probe: Callable[..., None],
+    register_invented_names_probe: Callable[..., None],
 ) -> None:
     """A wildcard answering another address than the domain is brute forced, `-wd` keeps the real hosts."""
     register_domain_resolve(
@@ -91,6 +92,9 @@ def testAgentDnsx_whenRandomSubdomainResolvesToOtherAddressThanDomain_runsBruteF
         '"a":["10.10.10.10"],"status_code":"NOERROR"}\n'
     )
     fp.register(_BRUTE_FORCE_COMMAND, stdout="admin.ostorlab.co")
+    register_invented_names_probe(
+        stdout='{"host":"0a.ostorlab.co","a":["10.10.10.10"],"status_code":"NOERROR"}'
+    )
     register_domain_resolve(
         '{"host":"admin.ostorlab.co","a":["164.90.232.184"],"status_code":"NOERROR"}'
     )

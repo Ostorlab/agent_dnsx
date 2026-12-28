@@ -14,7 +14,9 @@ from agent import dnsx_agent
 
 _BRUTE_FORCE_RATE_FLAGS = " ".join(dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS)
 
-pytestmark = pytest.mark.usefixtures("zone_is_not_wildcard")
+pytestmark = pytest.mark.usefixtures(
+    "zone_is_not_wildcard", "invented_names_do_not_resolve"
+)
 
 
 def _host_resolve_command(fp: pytest_subprocess.FakeProcess) -> list[object]:

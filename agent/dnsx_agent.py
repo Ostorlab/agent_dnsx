@@ -60,6 +60,9 @@ _DNSX_BRUTE_FORCE_RATE_FLAGS: tuple[str, ...] = (
 # and a run cut by the time budget loses at most one chunk. At the 135 to 230 words per second measured with the
 # rate flags above, a chunk takes 1.5 to 2.5 minutes.
 _BRUTE_FORCE_CHUNK_WORDS = 20_000
+# Invented names asked after each chunk, at the speed of the brute force. Some name servers answer correctly when they
+# get few questions, and give the address of a wildcard for names that do not exist when they get many.
+_INVENTED_NAMES_COUNT = 1_000
 # A guard against a hung dnsx run, far above the time a lookup of the discovered hosts takes.
 _DNSX_LOOKUP_TIMEOUT_SECONDS = 600
 
@@ -240,11 +243,67 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                 if len(hosts) > 0:
                     results = self._run_dnsx_resolve(hosts)
                     if results is not None:
+                        results = self._drop_invented_hosts(domain, results)
                         self._emit_brute_force_results(domain, results)
                         seen_hosts.update(hosts)
         logger.info(
             "brute force of %s tried %d words of %s", domain, words_tried, wordlist
         )
+
+    def _drop_invented_hosts(
+        self, domain: str, results: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Drop the hosts that only have addresses the name servers also give to invented names under load.
+
+        The random names of `_can_brute_force` are asked before the brute force, when the name servers get few
+        questions, and `-wd` lets a name through when one of its own random names gets no address.
+        """
+        invented_addresses = self._probe_invented_names(domain)
+        if len(invented_addresses) == 0:
+            return results
+        kept: list[dict[str, Any]] = []
+        for result in results:
+            addresses = _a_addresses([result])
+            if len(addresses) == 0 or addresses.issubset(invented_addresses) is False:
+                kept.append(result)
+        logger.warning(
+            "invented names under %s get an address, dropping %d of %d hosts",
+            domain,
+            len(results) - len(kept),
+            len(results),
+        )
+        return kept
+
+    def _probe_invented_names(self, domain: str) -> set[str]:
+        """Return the A addresses given to many invented names under the domain, asked at the brute force speed."""
+        names = [f"{uuid.uuid4().hex}.{domain}" for _ in range(_INVENTED_NAMES_COUNT)]
+        result = self._run_dnsx_on_input(
+            "\n".join(names), self._prepare_command_invented_names
+        )
+        if result is None:
+            return set()
+        return _a_addresses(
+            [
+                json.loads(line)
+                for line in result.stdout.decode().splitlines()
+                if line != ""
+            ]
+        )
+
+    def _prepare_command_invented_names(self, names_file: str) -> list[str]:
+        """Prepare the dnsx command that prints the A answers of a file of names, at the brute force speed."""
+        return [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-resp",
+            "-json",
+            "-r",
+            _DNSX_RESOLVERS,
+            *_DNSX_BRUTE_FORCE_RATE_FLAGS,
+            "-l",
+            names_file,
+        ]
 
     def _cap_discovered_hosts(
         self, domain: str, hosts: list[str], seen_hosts: set[str]
@@ -633,11 +692,13 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         )
 
     def _run_dnsx_on_input(
-        self, input_name: str, prepare_command: Callable[[str], list[str]]
+        self, input_names: str, prepare_command: Callable[[str], list[str]]
     ) -> subprocess.CompletedProcess[bytes] | None:
-        """Run a dnsx command on an input file holding one name and return the result, None if dnsx fails."""
+        """Run a dnsx command on an input file of names, one per line, and return the result, None if dnsx fails."""
+        # The names can be many, so only the first one is logged.
+        first_name = input_names.partition("\n")[0]
         with tempfile.NamedTemporaryFile() as input_file:
-            input_file.write(input_name.encode())
+            input_file.write(input_names.encode())
             input_file.flush()
             command = prepare_command(input_file.name)
             logger.debug("running command %s", command)
@@ -652,7 +713,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                 logger.warning(
                     "dnsx command %s timed out for %s after %d seconds",
                     command,
-                    input_name,
+                    first_name,
                     _DNSX_LOOKUP_TIMEOUT_SECONDS,
                 )
                 return None
@@ -660,7 +721,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             logger.warning(
                 "dnsx command %s failed for %s (exit %s): %s",
                 command,
-                input_name,
+                first_name,
                 result.returncode,
                 result.stderr.decode(errors="replace").strip(),
             )
