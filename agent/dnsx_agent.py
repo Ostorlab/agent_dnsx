@@ -112,6 +112,13 @@ def _addresses_by_host(results: list[dict[str, Any]]) -> dict[str, set[str]]:
     return addresses
 
 
+def _hosts_under(domain: str, hosts: list[str]) -> set[str]:
+    """Return the normalized hosts that are subdomains of the domain."""
+    suffix = f".{_normalize_host(domain)}"
+    normalized = {_normalize_host(host) for host in hosts}
+    return {host for host in normalized if host.endswith(suffix) is True}
+
+
 def _random_names(domain: str, hosts: list[str]) -> list[str]:
     """Return random subdomains of the domain, each starting like a host taken at regular intervals of the sorted hosts.
 
@@ -274,25 +281,45 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                 words_tried += chunk_words
                 hosts = self._cap_discovered_hosts(domain, discovered, seen_hosts)
                 if len(hosts) > 0:
-                    random_names = _random_names(domain, hosts)
-                    results = self._run_dnsx_resolve(hosts, random_names)
-                    if results is not None:
-                        hosts_to_drop = self._find_hosts_to_drop(
-                            domain, results, random_names
-                        )
-                        self._emit_brute_force_results(
-                            domain,
-                            [
-                                result
-                                for result in results
-                                if _normalize_host(result.get("host", ""))
-                                not in hosts_to_drop
-                            ],
-                        )
-                        seen_hosts.update(set(hosts) - hosts_to_drop)
+                    self._emit_real_hosts(domain, hosts, seen_hosts)
+                other_hosts = sorted(
+                    _hosts_under(domain, discovered).difference(hosts, seen_hosts)
+                )
+                # Fake hosts and hosts without an answer leave places for the hosts past `max_subdomains`.
+                if len(self._cap_discovered_hosts(domain, other_hosts, seen_hosts)) > 0:
+                    self._emit_real_hosts(domain, other_hosts, seen_hosts)
         logger.info(
             "brute force of %s tried %d words of %s", domain, words_tried, wordlist
         )
+
+    def _emit_real_hosts(
+        self, domain: str, hosts: list[str], seen_hosts: set[str]
+    ) -> None:
+        """Look up hosts of the brute force, emit the real ones within `max_subdomains` and add them to `seen_hosts`.
+
+        Only the hosts with an answer count toward `max_subdomains`.
+        """
+        random_names = _random_names(domain, hosts)
+        results = self._run_dnsx_resolve(hosts, random_names)
+        if results is None:
+            return
+        hosts_to_drop = self._find_hosts_to_drop(domain, results, random_names)
+        answered = {_normalize_host(result.get("host", "")) for result in results}
+        kept = self._cap_discovered_hosts(
+            domain,
+            [host for host in hosts if host in answered and host not in hosts_to_drop],
+            seen_hosts,
+        )
+        not_emitted = hosts_to_drop.union(hosts).difference(kept)
+        self._emit_brute_force_results(
+            domain,
+            [
+                result
+                for result in results
+                if _normalize_host(result.get("host", "")) not in not_emitted
+            ],
+        )
+        seen_hosts.update(kept)
 
     def _find_hosts_to_drop(
         self, domain: str, results: list[dict[str, Any]], random_names: list[str]

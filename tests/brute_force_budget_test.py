@@ -457,3 +457,59 @@ def testAgentDnsx_whenFakeHostsAreDropped_theyDoNotCountTowardMaxSubdomains(
     agent.process(scan_message)
 
     assert _emitted_domain_names(agent_mock) == ["real.ostorlab.co"]
+
+
+@pytest.mark.usefixtures("agent_persist_mock")
+def testAgentDnsx_whenFakeHostsTakeMaxSubdomains_looksUpTheOtherHostsOfTheChunk(
+    scan_message: message.Message,
+    build_max_subdomains_agent: Callable[[int], dnsx_agent.DnsxAgent],
+    agent_mock: list[message.Message],
+    fp: pytest_subprocess.FakeProcess,
+    mocker: pytest_mock.MockerFixture,
+    register_tls_rpt_lookup: Callable[..., None],
+) -> None:
+    """Real hosts take the places of the fake ones. Fake hosts and hosts without an answer use no place."""
+    mocker.patch("uuid.uuid4", return_value=uuid.UUID(int=10))
+    resolved: list[list[str]] = []
+    fp.register(_hosts_resolve_command(fp), stdout="")
+    register_tls_rpt_lookup()
+    fp.register(
+        _discovery_command(fp),
+        stdout="fake1.ostorlab.co\nfake2.ostorlab.co\nfake3.ostorlab.co\n"
+        "gone.ostorlab.co\nreal1.ostorlab.co\nreal2.ostorlab.co\nreal3.ostorlab.co",
+    )
+    fp.register(
+        _hosts_resolve_command(fp),
+        stdout='{"host":"fake1.ostorlab.co","a":["10.0.0.1"]}\n'
+        '{"host":"fake2.ostorlab.co","a":["10.0.0.1"]}\n'
+        f'{{"host":"fake1-{uuid.UUID(int=10).hex}.ostorlab.co","a":["10.0.0.1"]}}',
+        callback=_hosts_recorder(resolved),
+    )
+    fp.register(
+        _hosts_resolve_command(fp),
+        stdout='{"host":"fake3.ostorlab.co","a":["10.0.0.1"]}\n'
+        f'{{"host":"fake3-{uuid.UUID(int=10).hex}.ostorlab.co","a":["10.0.0.1"]}}\n'
+        '{"host":"real1.ostorlab.co","a":["1.1.1.1"]}\n'
+        '{"host":"real2.ostorlab.co","a":["1.1.1.2"]}\n'
+        '{"host":"real3.ostorlab.co","a":["1.1.1.3"]}',
+        callback=_hosts_recorder(resolved),
+    )
+    agent = build_max_subdomains_agent(2)
+    agent.start()
+
+    agent.process(scan_message)
+
+    assert resolved == [
+        ["fake1.ostorlab.co", "fake2.ostorlab.co"],
+        [
+            "fake3.ostorlab.co",
+            "gone.ostorlab.co",
+            "real1.ostorlab.co",
+            "real2.ostorlab.co",
+            "real3.ostorlab.co",
+        ],
+    ]
+    assert _emitted_domain_names(agent_mock) == [
+        "real1.ostorlab.co",
+        "real2.ostorlab.co",
+    ]

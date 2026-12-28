@@ -2140,7 +2140,8 @@ def testAgentDnsx_whenMaxSubdomainsIsSet_resolvesOnlyTheCappedDiscoveredHosts(
     )
     fp.register(
         _host_resolve_command(fp),
-        stdout="",
+        stdout='{"host":"a.ostorlab.co","a":["1.1.1.1"]}\n'
+        '{"host":"b.ostorlab.co","a":["1.1.1.2"]}',
         callback=_hosts_file_recorder(resolved_files),
     )
     register_tls_rpt_lookup()
