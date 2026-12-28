@@ -14,7 +14,9 @@ from agent import dnsx_agent
 
 _WORDLIST = "agent/wordlists/100_list.txt"
 
-pytestmark = pytest.mark.usefixtures("zone_is_not_wildcard")
+pytestmark = pytest.mark.usefixtures(
+    "zone_is_not_wildcard", "invented_names_do_not_resolve"
+)
 
 
 def _wordlist_words() -> list[str]:

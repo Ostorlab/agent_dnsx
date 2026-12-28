@@ -392,6 +392,50 @@ def register_wildcard_probe(fp: pytest_subprocess.FakeProcess):
 
 
 @pytest.fixture
+def register_invented_names_probe(fp: pytest_subprocess.FakeProcess):
+    """Register the run on many invented names the agent does after a brute force that discovers hosts."""
+
+    def _register(
+        stdout: str = "",
+        returncode: int = 0,
+        stderr: str = "",
+        callback: Callable[..., None] | None = None,
+        occurrences: int = 1,
+    ) -> list[str | pytest_subprocess.utils.Any]:
+        command = [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            *dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS,
+            "-l",
+            fp.any(max=1),
+        ]
+        fp.register(
+            command,
+            stdout=stdout,
+            returncode=returncode,
+            stderr=stderr,
+            callback=callback,
+            occurrences=occurrences,
+        )
+        return command
+
+    return _register
+
+
+@pytest.fixture
+def invented_names_do_not_resolve(
+    register_invented_names_probe: Callable[..., None],
+) -> None:
+    """Make the invented names of every brute force of the test answer nothing."""
+    register_invented_names_probe(occurrences=10)
+
+
+@pytest.fixture
 def zone_is_not_wildcard(register_wildcard_probe: Callable[..., None]) -> None:
     """Make the wildcard probes of every brute force of the test answer nothing."""
     register_wildcard_probe(occurrences=10)
