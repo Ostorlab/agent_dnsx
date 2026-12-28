@@ -62,6 +62,11 @@ _DNSX_BRUTE_FORCE_RATE_FLAGS: tuple[str, ...] = (
 _BRUTE_FORCE_CHUNK_WORDS = 20_000
 # A guard against a hung dnsx run, far above the time a lookup of the discovered hosts takes.
 _DNSX_LOOKUP_TIMEOUT_SECONDS = 600
+# Random names looked up among the hosts found by the brute force: any of them resolving shows that the zone answers
+# for names that do not exist.
+_RANDOM_NAMES_PER_LOOKUP = 20
+# A DNS label has at most 63 characters: this prefix, a dash and the 32 characters of a UUID.
+_RANDOM_NAME_PREFIX_LENGTH = 30
 
 
 def _is_ip_address(name: str) -> bool:
@@ -88,6 +93,30 @@ def _a_addresses(results: list[dict[str, Any]]) -> set[str]:
         if record.record == A_RECORD:
             addresses.update(record.value)
     return addresses
+
+
+def _normalize_host(result: dict[str, Any]) -> str:
+    """Return the host of a dnsx result in lower case, without the final dot."""
+    return str(result.get("host", "")).rstrip(".").lower()
+
+
+def _host_addresses(result: dict[str, Any]) -> set[str]:
+    """Return the A and AAAA addresses of a dnsx result."""
+    return {*result.get("a", []), *result.get("aaaa", [])}
+
+
+def _random_names(domain: str, hosts: list[str]) -> list[str]:
+    """Return random subdomains of the domain, each starting like a host taken at regular intervals of the sorted hosts.
+
+    dnsx asks the names of a file in alphabetical order, so these names are asked all along the lookup of the hosts.
+    """
+    ordered_hosts = sorted(hosts)
+    names = []
+    for index in range(_RANDOM_NAMES_PER_LOOKUP):
+        host = ordered_hosts[index * len(ordered_hosts) // _RANDOM_NAMES_PER_LOOKUP]
+        prefix = host.split(".")[0][:_RANDOM_NAME_PREFIX_LENGTH]
+        names.append(f"{prefix}-{uuid.uuid4().hex}.{domain}")
+    return names
 
 
 def _wordlist_chunks(
@@ -238,13 +267,58 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                 words_tried += chunk_words
                 hosts = self._cap_discovered_hosts(domain, discovered, seen_hosts)
                 if len(hosts) > 0:
-                    results = self._run_dnsx_resolve(hosts)
+                    random_names = _random_names(domain, hosts)
+                    results = self._run_dnsx_resolve(hosts, random_names)
                     if results is not None:
-                        self._emit_brute_force_results(domain, results)
-                        seen_hosts.update(hosts)
+                        fake_hosts = self._find_fake_hosts(
+                            domain, results, random_names
+                        )
+                        self._emit_brute_force_results(
+                            domain,
+                            [
+                                result
+                                for result in results
+                                if _normalize_host(result) not in fake_hosts
+                            ],
+                        )
+                        seen_hosts.update(set(hosts) - fake_hosts)
         logger.info(
             "brute force of %s tried %d words of %s", domain, words_tried, wordlist
         )
+
+    def _find_fake_hosts(
+        self, domain: str, results: list[dict[str, Any]], random_names: list[str]
+    ) -> set[str]:
+        """Return the random names that resolved, and the hosts that only have addresses of these names.
+
+        Some zones answer that a random name does not exist, then give it the address of a wildcard once they receive
+        many queries. The random names are looked up in the same run as the hosts, so they get the same answers. Without
+        an answer for a random name, a host that shares its address with a wildcard is a real one and is kept.
+        """
+        domain = domain.rstrip(".").lower()
+        names = {name.rstrip(".").lower() for name in random_names}
+        addresses_by_host = {
+            _normalize_host(result): _host_addresses(result) for result in results
+        }
+        resolved_names = names.intersection(addresses_by_host)
+        fake_addresses = {
+            address for name in resolved_names for address in addresses_by_host[name]
+        }
+        fake_hosts = {
+            host
+            for host, addresses in addresses_by_host.items()
+            if host not in names
+            and host not in ("", domain)
+            and len(addresses) > 0
+            and addresses.issubset(fake_addresses) is True
+        }
+        if len(fake_hosts) > 0:
+            logger.warning(
+                "dropping %d hosts of %s, random subdomains resolve to the same addresses",
+                len(fake_hosts),
+                domain,
+            )
+        return fake_hosts | resolved_names
 
     def _cap_discovered_hosts(
         self, domain: str, hosts: list[str], seen_hosts: set[str]
@@ -488,10 +562,13 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             domain,
         ]
 
-    def _run_dnsx_resolve(self, hosts: list[str]) -> list[dict[str, Any]] | None:
-        """Run dnsx on a file of hosts, one per line, and returns the results."""
+    def _run_dnsx_resolve(
+        self, hosts: list[str], random_names: list[str] | None = None
+    ) -> list[dict[str, Any]] | None:
+        """Run dnsx on a file of hosts and random names, one per line, and returns the results of both."""
+        names = hosts if random_names is None else hosts + random_names
         with tempfile.NamedTemporaryFile() as input_domain:
-            input_domain.write("\n".join(hosts).encode())
+            input_domain.write("\n".join(names).encode())
             input_domain.flush()
             command = self._prepare_command_resolve(input_domain.name)
             logger.debug("running command %s", command)

@@ -3,6 +3,7 @@
 import json
 import logging
 import pathlib
+import re
 from collections.abc import Callable
 
 import pytest
@@ -11,6 +12,9 @@ from ostorlab.agent.message import message
 from ostorlab.testing import agent as agent_testing
 
 from agent import dnsx_agent
+
+# The random names the agent looks up with the hosts of a brute force.
+_RANDOM_NAME_PATTERN = re.compile(r"-[0-9a-f]{32}\.")
 
 _BRUTE_FORCE_RATE_FLAGS = " ".join(dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS)
 
@@ -47,7 +51,10 @@ def _hosts_file_recorder(
 
     def _record_hosts(process: pytest_subprocess.fake_popen.FakePopen) -> None:
         hosts_file = pathlib.Path(str(process.args[-1]))
-        resolved_files.append(hosts_file.read_text().splitlines())
+        names = hosts_file.read_text().splitlines()
+        resolved_files.append(
+            [name for name in names if _RANDOM_NAME_PATTERN.search(name) is None]
+        )
 
     return _record_hosts
 

@@ -329,7 +329,9 @@ def register_tls_rpt_lookup(fp: pytest_subprocess.FakeProcess):
 def register_domain_resolve(fp: pytest_subprocess.FakeProcess):
     """Register the record lookup the agent runs on a file of hosts."""
 
-    def _register(stdout: str = "") -> None:
+    def _register(
+        stdout: str = "", callback: Callable[..., None] | None = None
+    ) -> None:
         fp.register(
             [
                 "dnsx",
@@ -351,6 +353,7 @@ def register_domain_resolve(fp: pytest_subprocess.FakeProcess):
                 fp.any(max=1),
             ],
             stdout=stdout,
+            callback=callback,
         )
 
     return _register
