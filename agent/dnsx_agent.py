@@ -36,6 +36,7 @@ OUTPUT_SUFFIX = ".json"
 IP_SELECTOR_PREFIX = "v3.asset.ip"
 PTR_RECORD = "ptr"
 A_RECORD = "a"
+AAAA_RECORD = "aaaa"
 NXDOMAIN_STATUS = "NXDOMAIN"
 TXT_RECORD = "txt"
 # TLS-RPT is published as a TXT record at this prefix, see RFC 8460.
@@ -95,14 +96,20 @@ def _a_addresses(results: list[dict[str, Any]]) -> set[str]:
     return addresses
 
 
-def _normalize_host(result: dict[str, Any]) -> str:
-    """Return the host of a dnsx result in lower case, without the final dot."""
-    return str(result.get("host", "")).rstrip(".").lower()
+def _normalize_host(host: str) -> str:
+    """Return a host in lower case, without the final dot."""
+    return host.rstrip(".").lower()
 
 
-def _host_addresses(result: dict[str, Any]) -> set[str]:
-    """Return the A and AAAA addresses of a dnsx result."""
-    return {*result.get("a", []), *result.get("aaaa", [])}
+def _addresses_by_host(results: list[dict[str, Any]]) -> dict[str, set[str]]:
+    """Collect the A and AAAA addresses of each host of dnsx results."""
+    addresses: dict[str, set[str]] = {}
+    for record in result_parser.parse_results(results):
+        if record.host is not None and record.record in (A_RECORD, AAAA_RECORD):
+            addresses.setdefault(_normalize_host(record.host), set()).update(
+                record.value
+            )
+    return addresses
 
 
 def _random_names(domain: str, hosts: list[str]) -> list[str]:
@@ -270,7 +277,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                     random_names = _random_names(domain, hosts)
                     results = self._run_dnsx_resolve(hosts, random_names)
                     if results is not None:
-                        fake_hosts = self._find_fake_hosts(
+                        hosts_to_drop = self._find_hosts_to_drop(
                             domain, results, random_names
                         )
                         self._emit_brute_force_results(
@@ -278,37 +285,36 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                             [
                                 result
                                 for result in results
-                                if _normalize_host(result) not in fake_hosts
+                                if _normalize_host(result.get("host", ""))
+                                not in hosts_to_drop
                             ],
                         )
-                        seen_hosts.update(set(hosts) - fake_hosts)
+                        seen_hosts.update(set(hosts) - hosts_to_drop)
         logger.info(
             "brute force of %s tried %d words of %s", domain, words_tried, wordlist
         )
 
-    def _find_fake_hosts(
+    def _find_hosts_to_drop(
         self, domain: str, results: list[dict[str, Any]], random_names: list[str]
     ) -> set[str]:
-        """Return the random names that resolved, and the hosts that only have addresses of these names.
+        """Return the random names, and the fake hosts: the ones that only have addresses of these names.
 
         Some zones answer that a random name does not exist, then give it the address of a wildcard once they receive
         many queries. The random names are looked up in the same run as the hosts, so they get the same answers. Without
         an answer for a random name, a host that shares its address with a wildcard is a real one and is kept.
         """
-        domain = domain.rstrip(".").lower()
-        names = {name.rstrip(".").lower() for name in random_names}
-        addresses_by_host = {
-            _normalize_host(result): _host_addresses(result) for result in results
-        }
-        resolved_names = names.intersection(addresses_by_host)
+        names = {_normalize_host(name) for name in random_names}
+        addresses_by_host = _addresses_by_host(results)
         fake_addresses = {
-            address for name in resolved_names for address in addresses_by_host[name]
+            address
+            for name in names.intersection(addresses_by_host)
+            for address in addresses_by_host[name]
         }
         fake_hosts = {
             host
             for host, addresses in addresses_by_host.items()
             if host not in names
-            and host not in ("", domain)
+            and host != _normalize_host(domain)
             and len(addresses) > 0
             and addresses.issubset(fake_addresses) is True
         }
@@ -318,7 +324,7 @@ class DnsxAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                 len(fake_hosts),
                 domain,
             )
-        return fake_hosts | resolved_names
+        return fake_hosts | names
 
     def _cap_discovered_hosts(
         self, domain: str, hosts: list[str], seen_hosts: set[str]

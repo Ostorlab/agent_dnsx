@@ -333,6 +333,39 @@ def testAgentDnsx_whenRandomNameResolvesWithTheHosts_dropsHostsOnItsAddresses(
 
 
 @pytest.mark.usefixtures("agent_persist_mock", "fixed_random_name")
+def testAgentDnsx_whenAddressesOfAHostAreOnSeveralLines_comparesAllOfThem(
+    scan_message: message.Message,
+    dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
+    agent_mock: list[message.Message],
+    fp: pytest_subprocess.FakeProcess,
+    register_tls_rpt_lookup: Callable[..., None],
+    register_domain_resolve: Callable[..., None],
+    register_wildcard_probe: Callable[..., None],
+) -> None:
+    """A host with one address of its own is kept, and every address of a random name is a fake one."""
+    register_domain_resolve(_DOMAIN_ANSWER)
+    register_tls_rpt_lookup()
+    register_wildcard_probe()
+    fp.register(_BRUTE_FORCE_COMMAND, stdout="fake.ostorlab.co\nadmin.ostorlab.co")
+    register_domain_resolve(
+        '{"host":"admin.ostorlab.co","a":["164.90.232.184"]}\n'
+        '{"host":"admin.ostorlab.co","a":null,"aaaa":["fd00::1"]}\n'
+        f'{{"host":"{_RANDOM_NAME}","a":["10.0.0.1"]}}\n'
+        f'{{"host":"{_RANDOM_NAME}","aaaa":["fd00::1"]}}\n'
+        '{"host":"fake.ostorlab.co","a":["10.0.0.1"]}'
+    )
+    dnsx_record_wordlist_agent.start()
+
+    dnsx_record_wordlist_agent.process(scan_message)
+
+    assert [
+        name
+        for selector, name in _emitted_names(agent_mock)
+        if selector == "v3.asset.domain_name"
+    ] == ["admin.ostorlab.co"]
+
+
+@pytest.mark.usefixtures("agent_persist_mock", "fixed_random_name")
 def testAgentDnsx_whenNoRandomNameResolvesWithTheHosts_keepsHostsSharingAnAddress(
     scan_message: message.Message,
     dnsx_record_wordlist_agent: dnsx_agent.DnsxAgent,
