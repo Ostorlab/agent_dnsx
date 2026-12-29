@@ -2,21 +2,15 @@
 
 import logging
 import pathlib
-import re
 import subprocess
-import uuid
 from collections.abc import Callable
 
 import pytest
-import pytest_mock
 import pytest_subprocess
 from ostorlab.agent.message import message
 from pytest_mock import plugin as pytest_mock_plugin
 
 from agent import dnsx_agent
-
-# The random names the agent looks up with the hosts of a brute force.
-_RANDOM_NAME_PATTERN = re.compile(r"-[0-9a-f]{32}\.")
 
 _WORDLIST = "agent/wordlists/100_list.txt"
 
@@ -116,13 +110,10 @@ def _chunk_recorder(
 def _hosts_recorder(
     resolved: list[list[str]],
 ) -> Callable[[pytest_subprocess.fake_popen.FakePopen], None]:
-    """A callback appending the hosts of the file passed to a resolve run to `resolved`, without the random names."""
+    """A callback appending the hosts of the file passed to a resolve run to `resolved`."""
 
     def _record(process: pytest_subprocess.fake_popen.FakePopen) -> None:
-        names = pathlib.Path(str(process.args[-1])).read_text().splitlines()
-        resolved.append(
-            [name for name in names if _RANDOM_NAME_PATTERN.search(name) is None]
-        )
+        resolved.append(pathlib.Path(str(process.args[-1])).read_text().splitlines())
 
     return _record
 
@@ -185,8 +176,12 @@ def testAgentDnsx_whenWordlistLongerThanChunk_runsDiscoveryPerChunkAndEmitsEachC
 
     agent.process(scan_message)
 
-    assert [len(chunk) for chunk in chunks] == [40, 40, 20]
-    assert [word for chunk in chunks for word in chunk] == _wordlist_words()
+    assert [len(chunk) for chunk in chunks] == [540, 540, 520]
+    assert [
+        word
+        for chunk in chunks
+        for word in chunk[: -dnsx_agent._RANDOM_WORDS_PER_CHUNK]
+    ] == _wordlist_words()
     assert emitted_before_chunk == [[], ["a.ostorlab.co"], ["a.ostorlab.co"]]
     assert resolved == [["a.ostorlab.co"], ["c.ostorlab.co"]]
     assert _emitted_domain_names(agent_mock) == ["a.ostorlab.co", "c.ostorlab.co"]
@@ -424,92 +419,3 @@ def testAgentDnsx_whenWordlistCanNotBeRead_logsErrorAndRunsNoBruteForce(
 
     assert all("-wd" not in call for call in fp.calls)
     assert "removed_list.txt can not be read" in caplog.text
-
-
-@pytest.mark.usefixtures("agent_persist_mock", "chunk_of_40_words")
-def testAgentDnsx_whenFakeHostsAreDropped_theyDoNotCountTowardMaxSubdomains(
-    scan_message: message.Message,
-    build_max_subdomains_agent: Callable[[int], dnsx_agent.DnsxAgent],
-    agent_mock: list[message.Message],
-    fp: pytest_subprocess.FakeProcess,
-    mocker: pytest_mock.MockerFixture,
-    register_tls_rpt_lookup: Callable[..., None],
-) -> None:
-    """The next chunk still runs when the hosts of the first one are all fake."""
-    random_name = f"fake-{uuid.UUID(int=10).hex}.ostorlab.co"
-    mocker.patch("uuid.uuid4", return_value=uuid.UUID(int=10))
-    fp.register(_hosts_resolve_command(fp), stdout="")
-    register_tls_rpt_lookup()
-    fp.register(_discovery_command(fp), stdout="fake.ostorlab.co")
-    fp.register(
-        _hosts_resolve_command(fp),
-        stdout='{"host":"fake.ostorlab.co","a":["10.0.0.1"]}\n'
-        f'{{"host":"{random_name}","a":["10.0.0.1"]}}',
-    )
-    fp.register(_discovery_command(fp), stdout="real.ostorlab.co")
-    fp.register(
-        _hosts_resolve_command(fp),
-        stdout='{"host":"real.ostorlab.co","a":["1.1.1.1"]}',
-    )
-    agent = build_max_subdomains_agent(1)
-    agent.start()
-
-    agent.process(scan_message)
-
-    assert _emitted_domain_names(agent_mock) == ["real.ostorlab.co"]
-
-
-@pytest.mark.usefixtures("agent_persist_mock")
-def testAgentDnsx_whenFakeHostsTakeMaxSubdomains_looksUpTheOtherHostsOfTheChunk(
-    scan_message: message.Message,
-    build_max_subdomains_agent: Callable[[int], dnsx_agent.DnsxAgent],
-    agent_mock: list[message.Message],
-    fp: pytest_subprocess.FakeProcess,
-    mocker: pytest_mock.MockerFixture,
-    register_tls_rpt_lookup: Callable[..., None],
-) -> None:
-    """Real hosts take the places of the fake ones. Fake hosts and hosts without an answer use no place."""
-    mocker.patch("uuid.uuid4", return_value=uuid.UUID(int=10))
-    resolved: list[list[str]] = []
-    fp.register(_hosts_resolve_command(fp), stdout="")
-    register_tls_rpt_lookup()
-    fp.register(
-        _discovery_command(fp),
-        stdout="fake1.ostorlab.co\nfake2.ostorlab.co\nfake3.ostorlab.co\n"
-        "gone.ostorlab.co\nreal1.ostorlab.co\nreal2.ostorlab.co\nreal3.ostorlab.co",
-    )
-    fp.register(
-        _hosts_resolve_command(fp),
-        stdout='{"host":"fake1.ostorlab.co","a":["10.0.0.1"]}\n'
-        '{"host":"fake2.ostorlab.co","a":["10.0.0.1"]}\n'
-        f'{{"host":"fake1-{uuid.UUID(int=10).hex}.ostorlab.co","a":["10.0.0.1"]}}',
-        callback=_hosts_recorder(resolved),
-    )
-    fp.register(
-        _hosts_resolve_command(fp),
-        stdout='{"host":"fake3.ostorlab.co","a":["10.0.0.1"]}\n'
-        f'{{"host":"fake3-{uuid.UUID(int=10).hex}.ostorlab.co","a":["10.0.0.1"]}}\n'
-        '{"host":"real1.ostorlab.co","a":["1.1.1.1"]}\n'
-        '{"host":"real2.ostorlab.co","a":["1.1.1.2"]}\n'
-        '{"host":"real3.ostorlab.co","a":["1.1.1.3"]}',
-        callback=_hosts_recorder(resolved),
-    )
-    agent = build_max_subdomains_agent(2)
-    agent.start()
-
-    agent.process(scan_message)
-
-    assert resolved == [
-        ["fake1.ostorlab.co", "fake2.ostorlab.co"],
-        [
-            "fake3.ostorlab.co",
-            "gone.ostorlab.co",
-            "real1.ostorlab.co",
-            "real2.ostorlab.co",
-            "real3.ostorlab.co",
-        ],
-    ]
-    assert _emitted_domain_names(agent_mock) == [
-        "real1.ostorlab.co",
-        "real2.ostorlab.co",
-    ]

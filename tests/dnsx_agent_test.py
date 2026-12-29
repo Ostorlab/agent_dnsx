@@ -3,7 +3,6 @@
 import json
 import logging
 import pathlib
-import re
 from collections.abc import Callable
 
 import pytest
@@ -12,11 +11,6 @@ from ostorlab.agent.message import message
 from ostorlab.testing import agent as agent_testing
 
 from agent import dnsx_agent
-
-# The random names the agent looks up with the hosts of a brute force.
-_RANDOM_NAME_PATTERN = re.compile(r"-[0-9a-f]{32}\.")
-
-_BRUTE_FORCE_RATE_FLAGS = " ".join(dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS)
 
 pytestmark = pytest.mark.usefixtures("zone_is_not_wildcard")
 
@@ -51,18 +45,31 @@ def _hosts_file_recorder(
 
     def _record_hosts(process: pytest_subprocess.fake_popen.FakePopen) -> None:
         hosts_file = pathlib.Path(str(process.args[-1]))
-        names = hosts_file.read_text().splitlines()
-        resolved_files.append(
-            [name for name in names if _RANDOM_NAME_PATTERN.search(name) is None]
-        )
+        resolved_files.append(hosts_file.read_text().splitlines())
 
     return _record_hosts
 
 
+def _brute_force_command(fp: pytest_subprocess.FakeProcess) -> list[object]:
+    """The dnsx brute force command, on any wordlist file."""
+    return [
+        "dnsx",
+        "-silent",
+        "-a",
+        "-r",
+        dnsx_agent._DNSX_RESOLVERS,
+        *dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS,
+        "-d",
+        "ostorlab.co",
+        "-w",
+        fp.any(max=1),
+        "-wd",
+        "ostorlab.co",
+    ]
+
+
 def _register_brute_force(
-    fp: pytest_subprocess.FakeProcess,
-    resolve_stdout: str,
-    wordlist: str = "agent/wordlists/100_list.txt",
+    fp: pytest_subprocess.FakeProcess, resolve_stdout: str
 ) -> None:
     """Register the discovery run of a brute force, and the resolve run of the hosts it discovers.
 
@@ -70,7 +77,7 @@ def _register_brute_force(
     """
     hosts = [json.loads(line)["host"] for line in resolve_stdout.splitlines()]
     fp.register(
-        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co -w {wordlist} -wd ostorlab.co",
+        _brute_force_command(fp),
         stdout="\n".join(hosts),
     )
     if len(hosts) > 0:
@@ -1188,12 +1195,7 @@ def testAgentDnsx_whenWordlistConfigured_onlyBruteForceCommandCarriesWildcardOpt
     register_tls_rpt_lookup: Callable[..., None],
 ) -> None:
     """Only the wordlist brute force asks dnsx to filter wildcard answers."""
-    brute_force_command = (
-        "dnsx -silent -a "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt -wd ostorlab.co"
-    )
-    fp.register(brute_force_command)
+    fp.register(_brute_force_command(fp))
     fp.register(
         [
             "dnsx",
@@ -1221,7 +1223,7 @@ def testAgentDnsx_whenWordlistConfigured_onlyBruteForceCommandCarriesWildcardOpt
     dnsx_record_wordlist_agent.process(scan_message)
 
     wildcard_calls = [call for call in fp.calls if "-wd" in call]
-    assert fp.call_count(brute_force_command) == 1
+    assert fp.call_count(_brute_force_command(fp)) == 1
     assert len(wildcard_calls) == 1
     assert "-w" in wildcard_calls[0]
     assert len(fp.calls) == 5
@@ -1697,7 +1699,6 @@ _TLS_RPT_STDOUT = (
 def _register_wordlist_commands(
     fp: pytest_subprocess.FakeProcess,
     register_tls_rpt_lookup: Callable[[str], None],
-    wordlist: str,
 ) -> None:
     """Register the resolution, TLS-RPT and brute force dnsx commands of a wordlist scan."""
     fp.register(
@@ -1723,7 +1724,7 @@ def _register_wordlist_commands(
         stdout=_RESOLVE_COMMAND_STDOUT,
     )
     register_tls_rpt_lookup(_TLS_RPT_STDOUT)
-    _register_brute_force(fp, _BRUTE_FORCE_COMMAND_STDOUT, wordlist)
+    _register_brute_force(fp, _BRUTE_FORCE_COMMAND_STDOUT)
 
 
 @pytest.mark.parametrize("content", ["", "\n", "  \n\t\n"])
@@ -1741,19 +1742,15 @@ def testAgentDnsx_whenWordlistFileIsEmpty_skipsBruteForceAndLogsError(
     """Tests that an empty wordlist file skips the brute force and logs the path at error level."""
     wordlist = tmp_path / "empty.txt"
     wordlist.write_text(content)
-    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    _register_wordlist_commands(fp, register_tls_rpt_lookup)
     agent = dnsx_wordlist_agent_factory(str(wordlist))
     agent.start()
 
     with caplog.at_level(logging.INFO):
         agent.process(scan_message)
 
-    brute_force_command = (
-        "dnsx -silent -a "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
-    )
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert fp.call_count(brute_force_command) == 0
+    assert fp.call_count(_brute_force_command(fp)) == 0
     assert len(error_records) == 1
     assert str(wordlist) in error_records[0].getMessage()
     assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
@@ -1773,19 +1770,15 @@ def testAgentDnsx_whenWordlistFileIsMissing_skipsBruteForceAndLogsError(
 ) -> None:
     """Tests that a missing wordlist file skips the brute force and logs the path at error level."""
     wordlist = tmp_path / "missing.txt"
-    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    _register_wordlist_commands(fp, register_tls_rpt_lookup)
     agent = dnsx_wordlist_agent_factory(str(wordlist))
     agent.start()
 
     with caplog.at_level(logging.INFO):
         agent.process(scan_message)
 
-    brute_force_command = (
-        "dnsx -silent -a "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
-    )
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert fp.call_count(brute_force_command) == 0
+    assert fp.call_count(_brute_force_command(fp)) == 0
     assert len(error_records) == 1
     assert str(wordlist) in error_records[0].getMessage()
     assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
@@ -1807,7 +1800,7 @@ def testAgentDnsx_whenWordlistFileCannotBeRead_skipsBruteForceAndLogsError(
     """Tests that a wordlist that cannot be read skips the brute force instead of crashing."""
     wordlist = tmp_path / "unreadable.txt"
     wordlist.write_text("www\n")
-    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    _register_wordlist_commands(fp, register_tls_rpt_lookup)
     agent = dnsx_wordlist_agent_factory(str(wordlist))
     agent.start()
 
@@ -1820,12 +1813,8 @@ def testAgentDnsx_whenWordlistFileCannotBeRead_skipsBruteForceAndLogsError(
     with caplog.at_level(logging.INFO):
         agent.process(scan_message)
 
-    brute_force_command = (
-        "dnsx -silent -a "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
-    )
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert fp.call_count(brute_force_command) == 0
+    assert fp.call_count(_brute_force_command(fp)) == 0
     assert len(error_records) == 1
     assert str(wordlist) in error_records[0].getMessage()
     assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
@@ -1843,8 +1832,8 @@ def testAgentDnsx_whenWordlistIsUnusable_logsItOnceForSeveralDomains(
 ) -> None:
     """Tests that the wordlist is checked and logged once per agent, not once per domain."""
     wordlist = tmp_path / "missing.txt"
-    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
-    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    _register_wordlist_commands(fp, register_tls_rpt_lookup)
+    _register_wordlist_commands(fp, register_tls_rpt_lookup)
     agent = dnsx_wordlist_agent_factory(str(wordlist))
     agent.start()
     other_domain = message.Message.from_data(
@@ -1873,18 +1862,14 @@ def testAgentDnsx_whenWordlistFileHasEntries_runsBruteForce(
     """Tests that a non-empty wordlist file runs the brute force once and logs no error."""
     wordlist = tmp_path / "entries.txt"
     wordlist.write_text("www\nmail\n")
-    _register_wordlist_commands(fp, register_tls_rpt_lookup, str(wordlist))
+    _register_wordlist_commands(fp, register_tls_rpt_lookup)
     agent = dnsx_wordlist_agent_factory(str(wordlist))
     agent.start()
 
     with caplog.at_level(logging.INFO):
         agent.process(scan_message)
 
-    brute_force_command = (
-        "dnsx -silent -a "
-        f"-r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co -w {wordlist} -wd ostorlab.co"
-    )
-    assert fp.call_count(brute_force_command) == 1
+    assert fp.call_count(_brute_force_command(fp)) == 1
     assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 0
     assert len([m for m in agent_mock if m.data.get("record") == "a"]) == 1
     assert len([m for m in agent_mock if m.data.get("record") == "tls_rpt"]) == 1
@@ -1949,10 +1934,6 @@ def testAgentDnsx_whenWordlistConfigured_discoveryKeepsWildcardFilterWithoutJson
     assert "-resp" not in discovery_calls[0]
     assert discovery_calls[0][discovery_calls[0].index("-wd") + 1] == "ostorlab.co"
     assert discovery_calls[0][discovery_calls[0].index("-d") + 1] == "ostorlab.co"
-    assert (
-        discovery_calls[0][discovery_calls[0].index("-w") + 1]
-        == "agent/wordlists/100_list.txt"
-    )
 
 
 def testAgentDnsx_whenWordlistConfigured_discoveryCapsRateAndQueryWait(
@@ -2013,8 +1994,7 @@ def testAgentDnsx_whenDiscoveryOutputIsBlank_runsNoHostResolveAndWarns(
         stdout="",
     )
     fp.register(
-        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        _brute_force_command(fp),
         stdout="\n  \n\n",
     )
     register_tls_rpt_lookup()
@@ -2048,8 +2028,7 @@ def testAgentDnsx_whenBruteForceDiscoveryFails_logsExitCodeAndStderr(
     """A failed discovery run logs dnsx's exit code and error, not an empty result."""
     _register_empty_first_resolve(fp)
     fp.register(
-        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        _brute_force_command(fp),
         returncode=1,
         stderr="flag provided but not defined",
     )
@@ -2079,8 +2058,7 @@ def testAgentDnsx_whenBruteForcedHostsResolveToNothing_logsTheirCountNotTheirNam
     hosts = [f"h{index}.ostorlab.co" for index in range(50)]
     _register_empty_first_resolve(fp)
     fp.register(
-        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        _brute_force_command(fp),
         stdout="\n".join(hosts),
     )
     _register_empty_first_resolve(fp)
@@ -2134,8 +2112,7 @@ def testAgentDnsx_whenMaxSubdomainsIsSet_resolvesOnlyTheCappedDiscoveredHosts(
 
     fp.register(_host_resolve_command(fp), stdout="")
     fp.register(
-        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        _brute_force_command(fp),
         stdout="a.ostorlab.co\nb.ostorlab.co\na.ostorlab.co\nc.ostorlab.co\nd.ostorlab.co",
     )
     fp.register(
@@ -2166,8 +2143,7 @@ def testAgentDnsx_whenDiscoveryReturnsCaseAndDotVariants_resolvesEachHostOnce(
 
     fp.register(_host_resolve_command(fp), stdout="")
     fp.register(
-        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        _brute_force_command(fp),
         stdout="WWW.ostorlab.co\nwww.ostorlab.co\nwww.ostorlab.co.\napi.ostorlab.co",
     )
     fp.register(
@@ -2196,8 +2172,7 @@ def testAgentDnsx_whenDiscoveryPrintsHostOutsideDomain_doesNotResolveOrCountIt(
 
     fp.register(_host_resolve_command(fp), stdout="")
     fp.register(
-        f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d ostorlab.co "
-        "-w agent/wordlists/100_list.txt -wd ostorlab.co",
+        _brute_force_command(fp),
         stdout="evil.example.com\nnotostorlab.co\na.ostorlab.co",
     )
     fp.register(
