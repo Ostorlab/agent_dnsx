@@ -15,7 +15,6 @@ from ostorlab.utils import definitions as utils_definitions
 from agent import dnsx_agent
 
 _RECORD_AGENT_PORTS = itertools.count(5310)
-_BRUTE_FORCE_RATE_FLAGS = " ".join(dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS)
 
 
 @pytest.fixture
@@ -329,7 +328,9 @@ def register_tls_rpt_lookup(fp: pytest_subprocess.FakeProcess):
 def register_domain_resolve(fp: pytest_subprocess.FakeProcess):
     """Register the record lookup the agent runs on a file of hosts."""
 
-    def _register(stdout: str = "") -> None:
+    def _register(
+        stdout: str = "", callback: Callable[..., None] | None = None
+    ) -> None:
         fp.register(
             [
                 "dnsx",
@@ -351,6 +352,7 @@ def register_domain_resolve(fp: pytest_subprocess.FakeProcess):
                 fp.any(max=1),
             ],
             stdout=stdout,
+            callback=callback,
         )
 
     return _register
@@ -392,9 +394,50 @@ def register_wildcard_probe(fp: pytest_subprocess.FakeProcess):
 
 
 @pytest.fixture
-def zone_is_not_wildcard(register_wildcard_probe: Callable[..., None]) -> None:
-    """Make the wildcard probes of every brute force of the test answer nothing."""
+def register_random_names_lookup(fp: pytest_subprocess.FakeProcess):
+    """Register the lookup of random names the agent runs after a brute force that finds hosts."""
+
+    def _register(
+        stdout: str = "",
+        returncode: int = 0,
+        stderr: str = "",
+        callback: Callable[..., None] | None = None,
+        occurrences: int = 1,
+    ) -> list[str | pytest_subprocess.utils.Any]:
+        command = [
+            "dnsx",
+            "-silent",
+            "-a",
+            "-aaaa",
+            "-resp",
+            "-json",
+            "-r",
+            dnsx_agent._DNSX_RESOLVERS,
+            *dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS,
+            "-l",
+            fp.any(max=1),
+        ]
+        fp.register(
+            command,
+            stdout=stdout,
+            returncode=returncode,
+            stderr=stderr,
+            callback=callback,
+            occurrences=occurrences,
+        )
+        return command
+
+    return _register
+
+
+@pytest.fixture
+def zone_is_not_wildcard(
+    register_wildcard_probe: Callable[..., None],
+    register_random_names_lookup: Callable[..., None],
+) -> None:
+    """Make the random names asked before and after every brute force of the test answer nothing."""
     register_wildcard_probe(occurrences=10)
+    register_random_names_lookup(occurrences=10)
 
 
 @pytest.fixture
@@ -459,8 +502,20 @@ def register_brute_force_lookup(fp: pytest_subprocess.FakeProcess):
             stdout="",
         )
         fp.register(
-            f"dnsx -silent -a -r {dnsx_agent._DNSX_RESOLVERS} {_BRUTE_FORCE_RATE_FLAGS} -d {domain} "
-            f"-w agent/wordlists/100_list.txt -wd {domain}",
+            [
+                "dnsx",
+                "-silent",
+                "-a",
+                "-r",
+                dnsx_agent._DNSX_RESOLVERS,
+                *dnsx_agent._DNSX_BRUTE_FORCE_RATE_FLAGS,
+                "-d",
+                domain,
+                "-w",
+                fp.any(max=1),
+                "-wd",
+                domain,
+            ],
             stdout="\n".join(str(result.get("host", domain)) for result in results),
         )
         fp.register(

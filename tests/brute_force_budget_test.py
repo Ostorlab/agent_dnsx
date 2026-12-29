@@ -176,8 +176,12 @@ def testAgentDnsx_whenWordlistLongerThanChunk_runsDiscoveryPerChunkAndEmitsEachC
 
     agent.process(scan_message)
 
-    assert [len(chunk) for chunk in chunks] == [40, 40, 20]
-    assert [word for chunk in chunks for word in chunk] == _wordlist_words()
+    assert [len(chunk) for chunk in chunks] == [540, 540, 520]
+    assert [
+        word
+        for chunk in chunks
+        for word in chunk[: -dnsx_agent._RANDOM_WORDS_PER_CHUNK]
+    ] == _wordlist_words()
     assert emitted_before_chunk == [[], ["a.ostorlab.co"], ["a.ostorlab.co"]]
     assert resolved == [["a.ostorlab.co"], ["c.ostorlab.co"]]
     assert _emitted_domain_names(agent_mock) == ["a.ostorlab.co", "c.ostorlab.co"]
